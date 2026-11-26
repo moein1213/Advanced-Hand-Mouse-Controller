@@ -1,0 +1,18 @@
+[project]
+name = "advanced-hand-mouse-controller"
+version = "0.1.0"
+description = "Headless Windows hand-tracking mouse controller built with OpenCV, MediaPipe, and PyAutoGUI."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "opencv-contrib-python>=4.11,<4.12",
+    "mediapipe==0.10.21",
+    "numpy>=1.23.5,<2",
+    "pyautogui==0.9.54",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [".venv", "__pycache__"]

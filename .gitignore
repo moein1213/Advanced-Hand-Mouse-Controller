@@ -1,0 +1,72 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.venv.*/
+
+# Packaging / distribution
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Test / lint / type-check caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+nosetests.xml
+coverage.xml
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Project runtime files, logs, and backups
+*.log
+hand.log
+launcher.log
+security.log
+.hand_command
+.hand_command.tmp
+*.bak
+settings.json.bak
+settings.json.tmp
+
+# IDE, editor, and OS files
+.vscode/
+.idea/
+.kilo/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

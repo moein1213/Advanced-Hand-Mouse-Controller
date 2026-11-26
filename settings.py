@@ -1,0 +1,35 @@
+"""Safe JSON persistence for user settings."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+from profiles import DEFAULT_PROFILES, profiles_from_dict, profiles_to_dict
+
+
+SETTINGS_PATH = Path(__file__).with_name("settings.json")
+
+
+def load_settings() -> dict[str, Any]:
+    if not SETTINGS_PATH.exists():
+        return {"profile": "DEFAULT", "profiles": profiles_to_dict(DEFAULT_PROFILES)}
+    try:
+        with SETTINGS_PATH.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+        data["profiles"] = profiles_to_dict(profiles_from_dict(data.get("profiles", {})))
+        return data
+    except (OSError, ValueError, TypeError):
+        return {"profile": "DEFAULT", "profiles": profiles_to_dict(DEFAULT_PROFILES)}
+
+
+def save_settings(data: dict[str, Any]) -> None:
+    if SETTINGS_PATH.exists():
+        shutil.copy2(SETTINGS_PATH, SETTINGS_PATH.with_suffix(".json.bak"))
+    temporary = SETTINGS_PATH.with_suffix(".json.tmp")
+    with temporary.open("w", encoding="utf-8") as file:
+        json.dump(data, file, indent=2)
+    os.replace(temporary, SETTINGS_PATH)

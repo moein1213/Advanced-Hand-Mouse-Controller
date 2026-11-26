@@ -1,0 +1,52 @@
+{
+  "profile": "DEFAULT",
+  "cursor_speed": 1.0,
+  "stabilizer_strength": 75,
+  "painting": {
+    "brush_size": 10.0,
+    "opacity": 1.0,
+    "pressure_mode": "simulated"
+  },
+  "input": {
+    "exclusive_two_hand_mode": true,
+    "queue_enabled": true
+  },
+  "profiles": {
+    "DEFAULT": {
+      "base_mouse_gain": 1.5,
+      "smoothing_alpha": 0.25,
+      "acceleration_scale": 1.0,
+      "enabled": true
+    },
+    "BROWSING": {
+      "base_mouse_gain": 1.8,
+      "smoothing_alpha": 0.3,
+      "acceleration_scale": 1.15,
+      "enabled": true
+    },
+    "CODING": {
+      "base_mouse_gain": 1.2,
+      "smoothing_alpha": 0.18,
+      "acceleration_scale": 0.9,
+      "enabled": true
+    },
+    "GRAPHICS": {
+      "base_mouse_gain": 0.9,
+      "smoothing_alpha": 0.12,
+      "acceleration_scale": 0.75,
+      "enabled": true
+    },
+    "PRECISION": {
+      "base_mouse_gain": 0.7,
+      "smoothing_alpha": 0.08,
+      "acceleration_scale": 0.55,
+      "enabled": true
+    },
+    "GAMING": {
+      "base_mouse_gain": 0.0,
+      "smoothing_alpha": 0.25,
+      "acceleration_scale": 0.0,
+      "enabled": false
+    }
+  }
+}

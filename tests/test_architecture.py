@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import global_commands
+import startup
+from camera_controller import CameraController
+from commands import Command, Priority
+from input_arbitrator import InputArbitrator
+from input_queue import InputQueue
+from modes import Mode, ModeManager
+from painting import Brush, PaintingEngine, StrokePoint
+from settings_manager import SettingsManager
+
+
+class ArchitectureTests(unittest.TestCase):
+    def test_queue_emergency_clears_pending_commands(self) -> None:
+        queue = InputQueue()
+        queue.put(Command("MOVE", "hand", hand="right"))
+        queue.put(Command("EMERGENCY_STOP", "keyboard", priority=Priority.EMERGENCY_STOP))
+        self.assertEqual(len(queue), 1)
+        self.assertTrue(queue.get().is_emergency)
+
+    def test_arbitrator_has_single_owner(self) -> None:
+        arbitrator = InputArbitrator()
+        self.assertTrue(arbitrator.accept(Command("PAINT", "hand", hand="right"), 0.0))
+        self.assertFalse(arbitrator.accept(Command("CAMERA", "hand", hand="left"), 0.01))
+        self.assertTrue(arbitrator.accept(Command("RELEASE", "hand", hand="right"), 0.02))
+
+    def test_modes_enforce_hand_ownership(self) -> None:
+        modes = ModeManager()
+        self.assertTrue(modes.can_use("right", "painting"))
+        self.assertFalse(modes.can_use("left", "painting"))
+        modes.set_mode(Mode.CAMERA)
+        self.assertTrue(modes.can_use("left", "camera"))
+        self.assertFalse(modes.can_use("right", "camera"))
+        modes.set_mode(Mode.TWO_HAND)
+        self.assertTrue(modes.can_use("right", "zoom"))
+        self.assertFalse(modes.can_use("right", "painting"))
+
+    def test_painting_stroke_undo_redo(self) -> None:
+        engine = PaintingEngine()
+        point = StrokePoint(0.1, 0.2, 0.0, 1.0, 0.5, 0.0)
+        engine.begin(point, Brush())
+        engine.append(StrokePoint(0.2, 0.3, 0.0, 1.1, 0.6, 0.2))
+        engine.end()
+        self.assertEqual(len(engine.strokes), 1)
+        engine.undo()
+        self.assertEqual(len(engine.strokes), 0)
+        engine.redo()
+        self.assertEqual(len(engine.strokes), 1)
+
+    def test_settings_snapshot_restore_and_validation(self) -> None:
+        manager = SettingsManager({"cursor_speed": 1.0})
+        manager.snapshot()
+        manager.update({"cursor_speed": 2.0})
+        manager.restore()
+        self.assertEqual(manager.values["cursor_speed"], 1.0)
+        with self.assertRaises(ValueError):
+            manager.update({"stabilizer_strength": 101})
+
+    def test_camera_adapter_is_left_hand_intent_only(self) -> None:
+        command = CameraController(speed=2.0).from_left_hand(0.5, -0.5)
+        self.assertEqual(command.forward, 1.0)
+        self.assertEqual(command.strafe, 1.0)
+
+    def test_global_commands_clear_removes_stale_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            command_path = Path(tmpdir) / ".hand_command"
+            with mock.patch.object(global_commands, "COMMAND_PATH", command_path):
+                global_commands.send_command("QUIT")
+                self.assertTrue(command_path.exists())
+                global_commands.clear_command()
+                self.assertFalse(command_path.exists())
+                self.assertIsNone(global_commands.read_command())
+
+    def test_startup_fails_safely_when_appdata_missing(self) -> None:
+        with mock.patch.dict(os.environ, {"APPDATA": ""}, clear=False):
+            self.assertFalse(startup.set_startup_enabled(True))
+            self.assertFalse(startup.is_startup_enabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

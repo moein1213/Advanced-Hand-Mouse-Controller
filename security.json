@@ -1,0 +1,18 @@
+{
+  "security_required": false,
+  "max_key_attempts": 3,
+  "lockout_seconds": 30,
+  "session_seconds": 300,
+  "face_recognition": {
+    "enabled": false,
+    "embedding_path": ""
+  },
+  "liveness": {
+    "enabled": false,
+    "model_path": ""
+  },
+  "privacy": {
+    "store_raw_face_images": false,
+    "upload_frames": false
+  }
+}
