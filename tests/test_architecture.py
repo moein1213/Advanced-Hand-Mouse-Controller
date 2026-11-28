@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import global_commands
+import launcher
 import startup
 from camera_controller import CameraController
 from commands import Command, Priority
@@ -82,6 +83,13 @@ class ArchitectureTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"APPDATA": ""}, clear=False):
             self.assertFalse(startup.set_startup_enabled(True))
             self.assertFalse(startup.is_startup_enabled())
+
+    def test_launcher_reads_last_non_empty_log_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = Path(tmpdir) / "hand.log"
+            log_path.write_text("line one\n\nAttributeError: missing cv2\n\n", encoding="utf-8")
+            self.assertEqual(launcher._read_last_log_line(log_path), "AttributeError: missing cv2")
+            self.assertEqual(launcher._read_last_log_line(Path(tmpdir) / "missing.log"), "")
 
 
 if __name__ == "__main__":
