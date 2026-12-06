@@ -73,6 +73,17 @@ def _read_last_log_line(path: Path) -> str:
         return ""
 
 
+def _read_error_summary(path: Path) -> str:
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        if line.startswith(("ERROR:", "Unexpected error:", "RuntimeError:", "FileNotFoundError:")):
+            return line
+    return lines[-1] if lines else ""
+
+
 def _notify_error(title: str, message: str) -> None:
     if os.name != "nt" or os.environ.get("HAND_MOUSE_NO_GUI_ALERTS") == "1" or not hasattr(ctypes, "windll"):
         return
@@ -128,7 +139,7 @@ def _handle_exit_notification(process: subprocess.Popen[bytes]) -> None:
     log(f"EVENT: HAND_PROCESS_EXITED CODE: {exit_code}")
     if exit_code in (0, None):
         return
-    detail = _read_last_log_line(HAND_LOG)
+    detail = _read_error_summary(HAND_LOG)
     summary = f"hand.py exited with code {exit_code}."
     if detail:
         summary = f"{summary}\n{detail}"

@@ -51,11 +51,19 @@ def _apply_capture_settings(camera: cv2.VideoCapture, width: int, height: int) -
     camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
 
+def safe_read(camera: cv2.VideoCapture) -> tuple[bool, Any]:
+    """Read a single frame while guarding OpenCV backend assertion errors (for example MSMF)."""
+    try:
+        return camera.read()
+    except cv2.error:
+        return False, None
+
+
 def _read_frame(camera: cv2.VideoCapture, attempts: int = 2, settle_delay: float = 0.015) -> Any:
     """Drain a few frames so a mode switch has settled, then return the newest one."""
     frame = None
     for _ in range(attempts):
-        success, candidate = camera.read()
+        success, candidate = safe_read(camera)
         if success and candidate is not None:
             frame = candidate
         time.sleep(settle_delay)
@@ -63,7 +71,7 @@ def _read_frame(camera: cv2.VideoCapture, attempts: int = 2, settle_delay: float
 
 
 def _probe_resolution(camera: cv2.VideoCapture) -> tuple[int, int, Any]:
-    """Return the largest resolution this camera actually delivers."""
+    """Probe preferred resolutions and return the first full target or largest fallback."""
     best_size = (0, 0)
     best_frame = None
     for width, height in _resolution_candidates():
@@ -90,7 +98,7 @@ def _measure_fps(camera: cv2.VideoCapture, samples: int = 10) -> float:
     started = time.monotonic()
     received = 0
     for _ in range(samples):
-        success, _frame = camera.read()
+        success, _frame = safe_read(camera)
         if success:
             received += 1
     elapsed = time.monotonic() - started
@@ -182,7 +190,7 @@ def recover_camera(camera: cv2.VideoCapture) -> tuple[cv2.VideoCapture | None, A
         recovered = initialize_camera()
         if recovered is None:
             continue
-        success, frame = recovered.read()
+        success, frame = safe_read(recovered)
         if success and frame is not None:
             print(f"Camera recovery succeeded on attempt {attempt + 1}.")
             return recovered, frame

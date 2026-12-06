@@ -10,6 +10,7 @@ import mediapipe as mp
 
 import config
 from hand_features import hand_shape, landmark_distance, normalized_landmarks
+from mp_runtime import ensure_mediapipe_ascii_paths
 
 
 _HANDS = mp.solutions.hands
@@ -30,6 +31,7 @@ _FINGER_LANDMARK_IDS = {
 
 
 def create_hand_detector(min_detection_confidence: float, min_tracking_confidence: float) -> Any:
+    ensure_mediapipe_ascii_paths()
     return _HANDS.Hands(
         static_image_mode=False,
         max_num_hands=config.MAX_NUM_HANDS,

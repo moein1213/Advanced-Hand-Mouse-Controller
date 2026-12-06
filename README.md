@@ -117,6 +117,7 @@ hand/
 ├── launcher.py              # Single-instance Windows global hotkey listener and process supervisor
 ├── hand.py                  # Main headless camera loop orchestration and interaction pipeline
 ├── camera_probe.py          # Adaptive OpenCV camera probing, FPS measurement, and recovery
+├── mp_runtime.py            # Windows ASCII junction bridge for MediaPipe under non-ASCII paths
 ├── HandMouseController.cmd  # Portable Windows launcher using relative paths
 ├── config.py                # Runtime constants, thresholds, hotkeys, and feature flags
 ├── settings.py              # Atomic JSON persistence with .bak backups for settings.json

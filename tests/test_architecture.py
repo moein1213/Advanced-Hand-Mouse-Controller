@@ -91,6 +91,8 @@ class ArchitectureTests(unittest.TestCase):
             log_path.write_text("line one\n\nAttributeError: missing cv2\n\n", encoding="utf-8")
             self.assertEqual(launcher._read_last_log_line(log_path), "AttributeError: missing cv2")
             self.assertEqual(launcher._read_last_log_line(Path(tmpdir) / "missing.log"), "")
+            log_path.write_text("ERROR: MediaPipe missing\nCamera released.\n", encoding="utf-8")
+            self.assertEqual(launcher._read_error_summary(log_path), "ERROR: MediaPipe missing")
 
     def test_core_modules_respect_dependency_rule(self) -> None:
         root = Path(__file__).resolve().parent.parent

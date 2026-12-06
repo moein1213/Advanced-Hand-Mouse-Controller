@@ -3,10 +3,10 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from face_tracker import extract_gaze_features
+from face_tracker import close_face_tracker, create_face_tracker, extract_gaze_features
 from gestures import GestureEngine
 from hand import RuntimeSession, _apply_global_command, _select_hand_states, apply_gesture_action, orient_cursor_delta
-from hand_tracker import get_hand_state
+from hand_tracker import create_hand_detector, get_hand_state
 from one_euro import OneEuroFilter
 from profiles import DEFAULT_PROFILES
 from smoother import ExponentialSmoother
@@ -162,6 +162,18 @@ class InteractionTests(unittest.TestCase):
         self.assertIs(right, r_obs)
         self.assertIs(left, l_obs)
         self.assertIs(state, r_obs)
+
+    def test_mediapipe_detectors_initialize_and_close_cleanly(self) -> None:
+        hands = create_hand_detector(0.5, 0.5)
+        try:
+            self.assertIsNotNone(hands)
+        finally:
+            hands.close()
+        face = create_face_tracker()
+        try:
+            self.assertIsNotNone(face)
+        finally:
+            close_face_tracker(face)
 
 
 if __name__ == "__main__":

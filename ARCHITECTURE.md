@@ -39,6 +39,7 @@ The current launcher and headless camera loop remain the production entry point.
 
 - `commands.py`: immutable command and priority contract.
 - `camera_probe.py`: multi-backend Windows camera probing, handle release, and crash recovery.
+- `mp_runtime.py`: pure-ASCII MediaPipe resource bridge for non-ASCII Windows workspace paths.
 - `input_queue.py`: thread-safe queue with emergency clearing.
 - `input_arbitrator.py`: one active hand owner and cooldown.
 - `modes.py`: NORMAL, PAINTING, CAMERA, TWO_HAND, PRECISION, CALIBRATION, PAUSED, EMERGENCY_STOP.

@@ -7,6 +7,8 @@ from typing import Any
 import cv2
 import mediapipe as mp
 
+from mp_runtime import ensure_mediapipe_ascii_paths
+
 
 _FACE_MESH = mp.solutions.face_mesh
 _LEFT_IRIS = (474, 475, 476, 477)
@@ -14,6 +16,7 @@ _RIGHT_IRIS = (469, 470, 471, 472)
 
 
 def create_face_tracker() -> Any:
+    ensure_mediapipe_ascii_paths()
     return _FACE_MESH.FaceMesh(
         static_image_mode=False,
         max_num_faces=1,

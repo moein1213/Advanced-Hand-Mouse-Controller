@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -16,7 +17,7 @@ import pyautogui
 import config
 from acceleration import calculate_acceleration, calculate_velocity
 from auth_module import AuthenticationManager
-from camera_probe import CAMERA_INFO, initialize_camera, recover_camera
+from camera_probe import CAMERA_INFO, initialize_camera, recover_camera, safe_read
 from face_tracker import close_face_tracker, create_face_tracker, detect_face, extract_gaze_features
 from gaze import GazeCalibrator
 from gestures import GestureEngine
@@ -535,7 +536,7 @@ def _process_frame(
 
 
 def _read_or_recover_frame(camera: cv2.VideoCapture) -> tuple[cv2.VideoCapture | None, Any | None]:
-    success, frame = camera.read()
+    success, frame = safe_read(camera)
     if success and frame is not None:
         return camera, frame
     recovered_camera, recovered_frame = recover_camera(camera)
@@ -580,23 +581,25 @@ def _run_loop(session: RuntimeSession, camera: cv2.VideoCapture, hands: Any, fac
             time.sleep(0.001)
 
 
-def run() -> None:
+def run() -> int:
     clear_command()
     camera = initialize_camera()
     if camera is None:
-        return
+        print("ERROR: No working camera detected.", file=sys.stderr)
+        return 1
     hands = None
     face = None
     session = _create_session()
+    exit_code = 0
     try:
         hands = create_hand_detector(config.MIN_DETECTION_CONFIDENCE, config.MIN_TRACKING_CONFIDENCE)
         if config.ENABLE_GAZE:
             face = create_face_tracker()
             print("Gaze tracking enabled. Mouse control from gaze remains disabled until calibration.")
-        print("Advanced hand mouse controller running without camera preview.")
+        state_label = "ENABLED" if session.controller.enabled else "DISABLED"
+        print(f"Advanced hand mouse controller running without camera preview (mouse control: {state_label}).")
         print(
-            "Hand mouse started by authorized launcher. "
-            "Ctrl+Alt+Shift+F6=precision, F8=toggle, P=painting, F9=stop, C=calibrate, Q=quit."
+            "Hotkeys: Ctrl+Alt+Shift+F6=precision, F8=toggle, P=painting, F9=stop, C=calibrate, Q=quit."
         )
         _run_loop(session, camera, hands, face)
     except pyautogui.FailSafeException:
@@ -604,7 +607,9 @@ def run() -> None:
     except KeyboardInterrupt:
         print("Stopped by Ctrl+C.")
     except Exception as error:
-        print(f"Unexpected error: {error}", file=sys.stderr)
+        exit_code = 1
+        traceback.print_exc(file=sys.stderr)
+        print(f"ERROR: Unexpected error: {error}", file=sys.stderr)
     finally:
         cleanup(camera, hands, face, session.controller)
         session.security.logger.close()
@@ -612,10 +617,11 @@ def run() -> None:
         settings["profile"] = session.profile_name
         save_settings(settings)
         print("Camera released. MediaPipe closed. Camera preview was never created.")
+    return exit_code
 
 
 def main() -> None:
-    run()
+    raise SystemExit(run())
 
 
 if __name__ == "__main__":
