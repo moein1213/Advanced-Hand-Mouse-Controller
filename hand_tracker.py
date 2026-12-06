@@ -9,10 +9,24 @@ import cv2
 import mediapipe as mp
 
 import config
-from hand_features import hand_shape, normalized_landmarks
+from hand_features import hand_shape, landmark_distance, normalized_landmarks
 
 
 _HANDS = mp.solutions.hands
+_FINGER_LANDMARK_IDS = {
+    "index": (
+        _HANDS.HandLandmark.INDEX_FINGER_MCP,
+        _HANDS.HandLandmark.INDEX_FINGER_PIP,
+        _HANDS.HandLandmark.INDEX_FINGER_DIP,
+        _HANDS.HandLandmark.INDEX_FINGER_TIP,
+    ),
+    "middle": (
+        _HANDS.HandLandmark.MIDDLE_FINGER_MCP,
+        _HANDS.HandLandmark.MIDDLE_FINGER_PIP,
+        _HANDS.HandLandmark.MIDDLE_FINGER_DIP,
+        _HANDS.HandLandmark.MIDDLE_FINGER_TIP,
+    ),
+}
 
 
 def create_hand_detector(min_detection_confidence: float, min_tracking_confidence: float) -> Any:
@@ -24,8 +38,10 @@ def create_hand_detector(min_detection_confidence: float, min_tracking_confidenc
     )
 
 
-def detect_hand(detector: Any, frame: Any) -> Any:
-    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+def detect_hand(detector: Any, frame: Any, is_rgb: bool = False) -> Any:
+    rgb_frame = frame if is_rgb else cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    # Mark buffer read-only so MediaPipe avoids copying image memory per frame.
+    rgb_frame.flags.writeable = False
     return detector.process(rgb_frame)
 
 
@@ -34,10 +50,6 @@ def get_index_finger_position(results: Any) -> tuple[float, float] | None:
         return None
     tip = results.multi_hand_landmarks[0].landmark[_HANDS.HandLandmark.INDEX_FINGER_TIP]
     return max(0.0, min(1.0, tip.x)), max(0.0, min(1.0, tip.y))
-
-
-def _distance(first: Any, second: Any) -> float:
-    return math.hypot(first.x - second.x, first.y - second.y)
 
 
 def _angle(first: Any, vertex: Any, last: Any) -> float:
@@ -52,17 +64,25 @@ def _angle(first: Any, vertex: Any, last: Any) -> float:
 
 
 def _is_finger_extended(landmarks: Any, finger: str) -> bool:
-    ids = {
-        "index": (_HANDS.HandLandmark.INDEX_FINGER_MCP, _HANDS.HandLandmark.INDEX_FINGER_PIP, _HANDS.HandLandmark.INDEX_FINGER_DIP, _HANDS.HandLandmark.INDEX_FINGER_TIP),
-        "middle": (_HANDS.HandLandmark.MIDDLE_FINGER_MCP, _HANDS.HandLandmark.MIDDLE_FINGER_PIP, _HANDS.HandLandmark.MIDDLE_FINGER_DIP, _HANDS.HandLandmark.MIDDLE_FINGER_TIP),
-    }
-    mcp_id, pip_id, dip_id, tip_id = ids[finger]
+    mcp_id, pip_id, dip_id, tip_id = _FINGER_LANDMARK_IDS[finger]
     wrist = landmarks[_HANDS.HandLandmark.WRIST]
     mcp, pip, dip, tip = (landmarks[item] for item in (mcp_id, pip_id, dip_id, tip_id))
     return (
         _angle(mcp, pip, dip) > 145
         and _angle(pip, dip, tip) > 145
-        and _distance(wrist, tip) > _distance(wrist, pip)
+        and landmark_distance(wrist, tip) > landmark_distance(wrist, pip)
+    )
+
+
+def _is_right_click_landmarks(landmarks: Any) -> bool:
+    index_tip = landmarks[_HANDS.HandLandmark.INDEX_FINGER_TIP]
+    middle_tip = landmarks[_HANDS.HandLandmark.MIDDLE_FINGER_TIP]
+    wrist = landmarks[_HANDS.HandLandmark.WRIST]
+    tip_angle = _angle(index_tip, wrist, middle_tip)
+    return (
+        _is_finger_extended(landmarks, "index")
+        and _is_finger_extended(landmarks, "middle")
+        and 15 < tip_angle < 110
     )
 
 
@@ -74,9 +94,7 @@ def is_middle_extended(results: Any) -> bool:
     return bool(results.multi_hand_landmarks) and _is_finger_extended(results.multi_hand_landmarks[0].landmark, "middle")
 
 
-def get_hand_state(results: Any) -> dict[str, bool]:
-    index_extended = is_index_extended(results)
-    middle_extended = is_middle_extended(results)
+def get_hand_state(results: Any) -> dict[str, Any]:
     if not results.multi_hand_landmarks:
         return {
             "has_hand": False,
@@ -90,12 +108,13 @@ def get_hand_state(results: Any) -> dict[str, bool]:
             "point": False,
             "two_hands": False,
         }
-    shape = hand_shape(results.multi_hand_landmarks[0].landmark, config.PINCH_START_THRESHOLD)
+    landmarks = results.multi_hand_landmarks[0].landmark
+    shape = hand_shape(landmarks, config.PINCH_START_THRESHOLD)
     return {
-        "has_hand": bool(results.multi_hand_landmarks),
-        "index_extended": index_extended,
-        "middle_extended": middle_extended,
-        "right_click": is_right_click_gesture(results),
+        "has_hand": True,
+        "index_extended": _is_finger_extended(landmarks, "index"),
+        "middle_extended": _is_finger_extended(landmarks, "middle"),
+        "right_click": _is_right_click_landmarks(landmarks),
         "pinch": bool(shape["pinch"]),
         "pinch_distance": float(shape["pinch_distance"]),
         "open_palm": bool(shape["open_palm"]),
@@ -119,18 +138,13 @@ def get_hand_observations(results: Any, mirrored: bool = True) -> dict[str, dict
             label = handedness[index].classification[0].label.lower()
             if mirrored and label in ("left", "right"):
                 label = "right" if label == "left" else "left"
-        shape = hand_shape(hand_landmarks.landmark, config.PINCH_START_THRESHOLD)
         landmarks = hand_landmarks.landmark
+        shape = hand_shape(landmarks, config.PINCH_START_THRESHOLD)
         observations[label] = {
             "has_hand": True,
             "index_extended": _is_finger_extended(landmarks, "index"),
             "middle_extended": _is_finger_extended(landmarks, "middle"),
-            "right_click": (
-                label == "right"
-                and _is_finger_extended(landmarks, "index")
-                and _is_finger_extended(landmarks, "middle")
-                and 15 < _angle(landmarks[_HANDS.HandLandmark.INDEX_FINGER_TIP], landmarks[_HANDS.HandLandmark.WRIST], landmarks[_HANDS.HandLandmark.MIDDLE_FINGER_TIP]) < 110
-            ),
+            "right_click": label == "right" and _is_right_click_landmarks(landmarks),
             "pinch": bool(shape["pinch"]),
             "pinch_distance": float(shape["pinch_distance"]),
             "open_palm": bool(shape["open_palm"]),
@@ -163,16 +177,6 @@ def get_two_hand_pinch_distance(results: Any) -> float | None:
     second_pinch = ((second[4].x + second[8].x) / 2, (second[4].y + second[8].y) / 2)
     return math.hypot(first_pinch[0] - second_pinch[0], first_pinch[1] - second_pinch[1])
 
+
 def is_right_click_gesture(results: Any) -> bool:
-    if not results.multi_hand_landmarks:
-        return False
-    landmarks = results.multi_hand_landmarks[0].landmark
-    index_tip = landmarks[_HANDS.HandLandmark.INDEX_FINGER_TIP]
-    middle_tip = landmarks[_HANDS.HandLandmark.MIDDLE_FINGER_TIP]
-    wrist = landmarks[_HANDS.HandLandmark.WRIST]
-    tip_angle = _angle(index_tip, wrist, middle_tip)
-    return (
-        _is_finger_extended(landmarks, "index")
-        and _is_finger_extended(landmarks, "middle")
-        and 15 < tip_angle < 110
-    )
+    return bool(results.multi_hand_landmarks) and _is_right_click_landmarks(results.multi_hand_landmarks[0].landmark)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 
@@ -12,12 +13,18 @@ class TwoHandZoom:
     previous_distance: float | None = None
     last_action_at: float = -1.0
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.threshold) or self.threshold <= 0:
+            raise ValueError("threshold must be positive and finite")
+        if not math.isfinite(self.cooldown) or self.cooldown < 0:
+            raise ValueError("cooldown must be non-negative and finite")
+
     def reset(self) -> None:
         self.previous_distance = None
         self.last_action_at = -1.0
 
     def update(self, distance: float | None, now: float) -> str | None:
-        if distance is None:
+        if distance is None or not math.isfinite(distance):
             self.reset()
             return None
         if self.previous_distance is None:

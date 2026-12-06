@@ -7,7 +7,12 @@ import math
 
 class OneEuroFilter:
     def __init__(self, min_cutoff: float = 1.2, beta: float = 0.04, derivative_cutoff: float = 1.0) -> None:
-        if min_cutoff <= 0 or beta < 0 or derivative_cutoff <= 0:
+        if (
+            not (math.isfinite(min_cutoff) and math.isfinite(beta) and math.isfinite(derivative_cutoff))
+            or min_cutoff <= 0
+            or beta < 0
+            or derivative_cutoff <= 0
+        ):
             raise ValueError("invalid One Euro filter parameters")
         self.min_cutoff = min_cutoff
         self.beta = beta
@@ -31,6 +36,8 @@ class OneEuroFilter:
         self._time = None
 
     def update(self, value: float, now: float) -> float:
+        if not (math.isfinite(value) and math.isfinite(now)):
+            raise ValueError("filter input and timestamp must be finite")
         if self._value is None or self._time is None:
             self._value = value
             self._time = now

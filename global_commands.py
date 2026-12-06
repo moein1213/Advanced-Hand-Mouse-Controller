@@ -10,8 +10,11 @@ COMMAND_PATH = Path(__file__).with_name(".hand_command")
 
 
 def send_command(command: str) -> None:
+    sanitized = " ".join(command.split())
+    if not sanitized:
+        return
     temporary = COMMAND_PATH.with_suffix(".tmp")
-    temporary.write_text(command, encoding="ascii")
+    temporary.write_text(sanitized, encoding="ascii")
     os.replace(temporary, COMMAND_PATH)
 
 

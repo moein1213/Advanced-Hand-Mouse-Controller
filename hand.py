@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 import sys
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
@@ -15,11 +16,12 @@ import pyautogui
 import config
 from acceleration import calculate_acceleration, calculate_velocity
 from auth_module import AuthenticationManager
+from camera_probe import CAMERA_INFO, initialize_camera, recover_camera
 from face_tracker import close_face_tracker, create_face_tracker, detect_face, extract_gaze_features
 from gaze import GazeCalibrator
 from gestures import GestureEngine
 from global_commands import clear_command, read_command
-from hand_tracker import create_hand_detector, detect_hand, get_hand_observations, get_hand_state, get_index_finger_position, get_two_hand_pinch_distance
+from hand_tracker import create_hand_detector, detect_hand, get_hand_observations, get_two_hand_pinch_distance
 from key_manager import KeyManager
 from mouse_controller import MouseController
 from one_euro import OneEuroPointFilter
@@ -71,153 +73,61 @@ class Calibration:
         return True
 
 
-CAMERA_INFO: dict[str, object] = {"index": None, "backend": None, "width": 0, "height": 0, "fps": 0.0}
-
-
-def _camera_backends() -> list[tuple[str, int | None]]:
-    """Ordered backend candidates; unavailable backends are skipped for portability."""
-    available = {
-        "dshow": getattr(cv2, "CAP_DSHOW", None),
-        "msmf": getattr(cv2, "CAP_MSMF", None),
-        "any": getattr(cv2, "CAP_ANY", 0),
-    }
-    backends: list[tuple[str, int | None]] = []
-    for name in config.CAMERA_BACKENDS:
-        key = str(name).lower()
-        value = available.get(key)
-        if value is None or (key in ("dshow", "msmf") and os.name != "nt"):
-            continue
-        backends.append((key, value))
-    if not any(name == "any" for name, _ in backends):
-        backends.append(("any", available["any"]))
-    return backends
-
-
-def _resolution_candidates() -> list[tuple[int, int]]:
-    candidates = [
-        (width, height)
-        for width, height in config.CAMERA_PREFERRED_RESOLUTIONS
-        if width <= config.CAMERA_MAX_WIDTH and height <= config.CAMERA_MAX_HEIGHT
-    ]
-    return candidates or [(640, 480)]
-
-
-def _apply_capture_settings(camera: cv2.VideoCapture, width: int, height: int) -> None:
-    if len(config.CAMERA_FOURCC) == 4:
-        camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*config.CAMERA_FOURCC))
-    camera.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    camera.set(cv2.CAP_PROP_FPS, config.CAMERA_TARGET_FPS)
-    camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-
-
-def _read_frame(camera: cv2.VideoCapture, attempts: int = 3) -> Any:
-    """Drain a few frames so a mode switch has settled, then return the newest one."""
-    frame = None
-    for _ in range(attempts):
-        success, candidate = camera.read()
-        if success and candidate is not None:
-            frame = candidate
-        time.sleep(0.03)
-    return frame
-
-
-def _probe_resolution(camera: cv2.VideoCapture) -> tuple[int, int, Any]:
-    """Return the largest resolution this camera actually delivers."""
-    best_size = (0, 0)
-    best_frame = None
-    for width, height in _resolution_candidates():
-        _apply_capture_settings(camera, width, height)
-        frame = _read_frame(camera)
-        if frame is None:
-            continue
-        frame_height, frame_width = frame.shape[:2]
-        if frame_width * frame_height > best_size[0] * best_size[1]:
-            best_size, best_frame = (frame_width, frame_height), frame
-        if frame_width >= width * 0.98 and frame_height >= height * 0.98:
-            return frame_width, frame_height, frame
-    if best_frame is not None:
-        _apply_capture_settings(camera, *best_size)
-        frame = _read_frame(camera, attempts=3)
-        if frame is not None:
-            frame_height, frame_width = frame.shape[:2]
-            return frame_width, frame_height, frame
-    return 0, 0, None
-
-
-def _measure_fps(camera: cv2.VideoCapture, samples: int = 10) -> float:
-    started = time.monotonic()
-    received = 0
-    for _ in range(samples):
-        success, _frame = camera.read()
-        if success:
-            received += 1
-    elapsed = time.monotonic() - started
-    return received / elapsed if elapsed > 0 else 0.0
-
-
-def initialize_camera() -> cv2.VideoCapture | None:
-    """Open the first working camera at the highest resolution it supports."""
-    selected_camera: cv2.VideoCapture | None = None
-    best_candidate: dict[str, Any] | None = None
-    for camera_index in config.CAMERA_FALLBACK_INDEXES:
-        for backend_name, backend_value in _camera_backends():
-            camera = cv2.VideoCapture(camera_index, backend_value)
-            if not camera.isOpened():
-                camera.release()
-                continue
-            width, height, frame = _probe_resolution(camera)
-            if frame is None:
-                camera.release()
-                continue
-            candidate = {
-                "index": camera_index,
-                "backend": backend_name,
-                "backend_value": backend_value,
-                "width": width,
-                "height": height,
-            }
-            if best_candidate is None or width * height > int(best_candidate["width"]) * int(best_candidate["height"]):
-                best_candidate = candidate
-            if width >= 1280 and height >= 720:
-                selected_camera = camera
-                break
-            # Release lower-resolution handles before trying another backend on the same camera index.
-            camera.release()
-        if selected_camera is not None:
-            break
-    if best_candidate is None:
-        print("ERROR: Camera could not be opened.")
-        return None
-    if selected_camera is None:
-        selected_camera = cv2.VideoCapture(int(best_candidate["index"]), best_candidate["backend_value"])
-        if not selected_camera.isOpened():
-            selected_camera.release()
-            print("ERROR: Camera could not be opened.")
-            return None
-        _apply_capture_settings(selected_camera, int(best_candidate["width"]), int(best_candidate["height"]))
-        if _read_frame(selected_camera, attempts=2) is None:
-            selected_camera.release()
-            print("ERROR: Camera could not be opened.")
-            return None
-    info = {
-        "index": best_candidate["index"],
-        "backend": best_candidate["backend"],
-        "width": best_candidate["width"],
-        "height": best_candidate["height"],
-    }
-    fps = _measure_fps(selected_camera)
-    CAMERA_INFO.update(info)
-    CAMERA_INFO["fps"] = round(fps, 1)
-    print(
-        f"Camera opened at index {info['index']} via {info['backend']} with "
-        f"{info['width']}x{info['height']} at {fps:.0f} fps. Camera preview is disabled."
+@dataclass
+class RuntimeSession:
+    controller: MouseController
+    security: SecurityManager
+    profile_name: str
+    profile: Profile
+    smoother: ExponentialSmoother
+    gestures: GestureEngine = field(default_factory=GestureEngine)
+    zoom: TwoHandZoom = field(default_factory=lambda: TwoHandZoom(config.ZOOM_DISTANCE_THRESHOLD, config.ZOOM_COOLDOWN))
+    cursor_filter: OneEuroPointFilter = field(
+        default_factory=lambda: OneEuroPointFilter(
+            config.FILTER_MIN_CUTOFF,
+            config.FILTER_BETA,
+            config.FILTER_DERIVATIVE_CUTOFF,
+        )
     )
-    return selected_camera
+    calibration: Calibration = field(default_factory=Calibration)
+    painting_engine: PaintingEngine = field(default_factory=PaintingEngine)
+    gaze_calibrator: GazeCalibrator = field(default_factory=GazeCalibrator)
+    brush_size: float = config.PAINTING_BRUSH_SIZE
+    brush_opacity: float = config.PAINTING_OPACITY
+    precision: bool = False
+    painting_mode: bool = False
+    painting_pinch_frames: int = 0
+    previous_point: tuple[float, float] | None = None
+    last_edge_warp: float = 0.0
+    frame_number: int = 0
+    state: ControllerState = ControllerState.NO_HAND
 
 
-def handle_keyboard(controller: MouseController, calibration: Calibration, precision: list[bool], painting: list[bool]) -> str | None:
-    return None
+_GESTURE_ACTIONS: dict[str, Callable[[MouseController], Any]] = {
+    "LEFT_CLICK": lambda controller: controller.left_click(),
+    "RIGHT_CLICK": lambda controller: controller.right_click(),
+    "DOUBLE_LEFT_CLICK": lambda controller: controller.double_click(),
+    "START_DRAG": lambda controller: controller.press_drag(),
+    "RELEASE_DRAG": lambda controller: controller.release_drag(),
+    "SWIPE_UP": lambda controller: controller.scroll(config.SWIPE_SCROLL_AMOUNT),
+    "SWIPE_DOWN": lambda controller: controller.scroll(-config.SWIPE_SCROLL_AMOUNT),
+    "ZOOM_IN": lambda controller: controller.zoom(config.ZOOM_STEP),
+    "ZOOM_OUT": lambda controller: controller.zoom(-config.ZOOM_STEP),
+}
+
+
+def _empty_hand_state() -> dict[str, Any]:
+    return {
+        "has_hand": False,
+        "index_extended": False,
+        "middle_extended": False,
+        "right_click": False,
+        "pinch": False,
+        "pinch_distance": 1.0,
+        "open_palm": False,
+        "fist": False,
+        "point": False,
+    }
 
 
 def move_cursor(
@@ -266,49 +176,44 @@ def orient_cursor_delta(delta_x: float, delta_y: float) -> tuple[float, float]:
 
 
 def apply_gesture_action(action: str | None, controller: MouseController) -> None:
-    if action == "LEFT_CLICK":
-        controller.left_click()
-    elif action == "RIGHT_CLICK":
-        controller.right_click()
-    elif action == "DOUBLE_LEFT_CLICK":
-        controller.double_click()
-    elif action == "START_DRAG":
-        controller.press_drag()
-    elif action == "RELEASE_DRAG":
-        controller.release_drag()
-    elif action == "SWIPE_UP":
-        controller.scroll(config.SWIPE_SCROLL_AMOUNT)
-    elif action == "SWIPE_DOWN":
-        controller.scroll(-config.SWIPE_SCROLL_AMOUNT)
-    elif action == "ZOOM_IN":
-        controller.zoom(config.ZOOM_STEP)
-    elif action == "ZOOM_OUT":
-        controller.zoom(-config.ZOOM_STEP)
+    if action is None:
+        return
+    handler = _GESTURE_ACTIONS.get(action)
+    if handler is not None:
+        handler(controller)
+
+
+def _edge_warp_target(
+    controller: MouseController,
+    point: tuple[float, float],
+    calibration: Calibration,
+) -> tuple[int, int] | None:
+    edge = 0.015
+    margin = 8
+    current_x, current_y = pyautogui.position()
+    if point[0] <= calibration.active_left + edge:
+        return controller.screen_width - 1 - margin, current_y
+    if point[0] >= calibration.active_right - edge:
+        return margin, current_y
+    if point[1] <= calibration.active_top + edge:
+        return current_x, controller.screen_height - 1 - margin
+    if point[1] >= calibration.active_bottom - edge:
+        return current_x, margin
+    return None
 
 
 def apply_edge_warp(controller: MouseController, point: tuple[float, float], calibration: Calibration, now: float, last_warp: float) -> float:
     if not config.EDGE_WARPING or now - last_warp < config.EDGE_WARP_COOLDOWN:
         return last_warp
-    edge = 0.015
-    target: tuple[int, int] | None = None
-    current_x, current_y = pyautogui.position()
-    margin = 8
-    if point[0] <= calibration.active_left + edge:
-        target = (controller.screen_width - 1 - margin, current_y)
-    elif point[0] >= calibration.active_right - edge:
-        target = (margin, current_y)
-    elif point[1] <= calibration.active_top + edge:
-        target = (current_x, controller.screen_height - 1 - margin)
-    elif point[1] >= calibration.active_bottom - edge:
-        target = (current_x, margin)
-    if target is not None and controller.enabled:
-        try:
-            pyautogui.moveTo(*target, duration=0)
-        except pyautogui.FailSafeException:
-            controller.disable()
-            return last_warp
-        return now
-    return last_warp
+    target = _edge_warp_target(controller, point, calibration)
+    if target is None or not controller.enabled:
+        return last_warp
+    try:
+        pyautogui.moveTo(*target, duration=0)
+    except pyautogui.FailSafeException:
+        controller.disable()
+        return last_warp
+    return now
 
 
 def cleanup(camera: cv2.VideoCapture | None, hands: Any, face: Any, controller: MouseController) -> None:
@@ -323,14 +228,30 @@ def cleanup(camera: cv2.VideoCapture | None, hands: Any, face: Any, controller: 
     cv2.destroyAllWindows()
 
 
-def run() -> None:
-    clear_command()
-    camera = initialize_camera()
-    if camera is None:
-        return
-    hands = None
-    face = None
-    controller = MouseController(config.MOUSE_SPEED)
+def _positive_float(value: Any, fallback: float) -> float:
+    try:
+        numeric = float(value)
+        return numeric if numeric > 0 else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _unit_float(value: Any, fallback: float) -> float:
+    try:
+        numeric = float(value)
+        return numeric if 0.0 <= numeric <= 1.0 else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _create_session() -> RuntimeSession:
+    settings = load_settings()
+    cursor_speed = _positive_float(settings.get("cursor_speed"), config.MOUSE_SPEED)
+    painting_cfg = settings.get("painting") if isinstance(settings.get("painting"), dict) else {}
+    brush_size = _positive_float(painting_cfg.get("brush_size"), config.PAINTING_BRUSH_SIZE)
+    brush_opacity = _unit_float(painting_cfg.get("opacity"), config.PAINTING_OPACITY)
+
+    controller = MouseController(cursor_speed)
     security = SecurityManager(
         AuthenticationManager(),
         KeyManager(max_attempts=config.SECURITY_MAX_KEY_ATTEMPTS, lockout_seconds=config.SECURITY_LOCKOUT_SECONDS),
@@ -340,218 +261,344 @@ def run() -> None:
     )
     security.start_camera()
     controller.enabled = False
-    profile_name = "DEFAULT"
+
+    profiles = profiles_from_dict(settings.get("profiles", {}))
+    profile_name = str(settings.get("profile", "DEFAULT")).upper()
+    if profile_name not in profiles:
+        profile_name = "DEFAULT"
+    profile = profiles[profile_name]
+
+    authorized_start = os.environ.get("HAND_MOUSE_AUTHORIZED_START") == config.GLOBAL_HOTKEY.upper()
+    if not config.SECURITY_REQUIRED:
+        controller.enabled = profile.enabled and (config.START_ENABLED or authorized_start)
+    else:
+        print("Security locked: Face Verification + Liveness + Security Key are required before interaction.")
+
+    dead_zone_pixels = config.DEAD_ZONE * min(controller.screen_width, controller.screen_height)
+    smoother = ExponentialSmoother(profile.smoothing_alpha, dead_zone_pixels)
+    return RuntimeSession(
+        controller=controller,
+        security=security,
+        profile_name=profile_name,
+        profile=profile,
+        smoother=smoother,
+        brush_size=brush_size,
+        brush_opacity=brush_opacity,
+    )
+
+
+def _cmd_toggle(session: RuntimeSession) -> None:
+    if session.controller.enabled:
+        session.controller.disable()
+        session.gestures.reset()
+    else:
+        session.controller.enabled = True
+    print(f"Mouse control: {'ENABLED' if session.controller.enabled else 'DISABLED'}")
+
+
+def _cmd_precision(session: RuntimeSession) -> None:
+    session.precision = not session.precision
+    print(f"Precision mode: {'ON' if session.precision else 'OFF'}")
+
+
+def _cmd_emergency_stop(session: RuntimeSession) -> None:
+    session.controller.disable()
+    session.painting_engine.end()
+    session.gestures.reset()
+    print("Emergency stop: mouse, painting and drag disabled.")
+
+
+def _cmd_painting(session: RuntimeSession) -> None:
+    session.painting_mode = not session.painting_mode
+    session.controller.release_drag()
+    if not session.painting_mode:
+        session.painting_engine.end()
+    session.gestures.reset()
+    session.previous_point = None
+    session.painting_pinch_frames = 0
+    session.cursor_filter.reset()
+    print(f"Painting mode: {'ON' if session.painting_mode else 'OFF'}")
+
+
+_GLOBAL_COMMAND_HANDLERS: dict[str, Any] = {
+    "TOGGLE": _cmd_toggle,
+    "PRECISION": _cmd_precision,
+    "EMERGENCY_STOP": _cmd_emergency_stop,
+    "PAINTING": _cmd_painting,
+}
+
+
+def _apply_global_command(session: RuntimeSession, action: str | None) -> tuple[bool, bool, bool]:
+    """Return (should_quit, calibrate_requested, calibration_started_now)."""
+    if action == "QUIT":
+        return True, False, False
+    if action == "CALIBRATE":
+        started_now = session.calibration.points is None
+        if started_now:
+            session.calibration.start()
+        return False, True, started_now
+    handler = _GLOBAL_COMMAND_HANDLERS.get(action or "")
+    if handler is not None:
+        handler(session)
+    return False, False, False
+
+
+def _select_hand_states(observations: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any]]:
+    seen_hands = list(observations.values())
+    if len(seen_hands) >= 2:
+        right_state = observations.get("right") or seen_hands[0]
+        left_state = observations.get("left") or seen_hands[1]
+        if left_state is right_state:
+            left_state = None
+        return right_state, left_state, right_state
+    right_state = seen_hands[0] if seen_hands else None
+    return right_state, None, right_state or _empty_hand_state()
+
+
+def _process_gaze(face: Any, rgb_frame: Any, gaze_calibrator: GazeCalibrator) -> None:
+    gaze_results = detect_face(face, rgb_frame, is_rgb=True)
+    gaze_features = extract_gaze_features(gaze_results)
+    if gaze_features is not None and gaze_calibrator.ready:
+        gaze_target = gaze_calibrator.predict(gaze_features)
+        if gaze_target is not None:
+            print(f"Gaze target: {gaze_target[0]:.3f},{gaze_target[1]:.3f}")
+
+
+def _process_painting_frame(session: RuntimeSession, point: tuple[float, float], hand_state: dict[str, Any], now: float) -> None:
+    pinch_distance = float(hand_state.get("pinch_distance", 1.0))
+    if pinch_distance < config.PINCH_START_THRESHOLD:
+        session.painting_pinch_frames += 1
+    elif pinch_distance > config.PINCH_RELEASE_THRESHOLD:
+        session.painting_pinch_frames = 0
+        session.painting_engine.end()
+    if session.painting_pinch_frames < 3:
+        session.state = ControllerState.NO_HAND
+        return
+    paint_point = StrokePoint(point[0], point[1], 0.0, now, min(1.0, session.painting_pinch_frames / 20.0), 0.0)
+    if session.painting_engine.active is None:
+        session.painting_engine.begin(paint_point, Brush(size=session.brush_size, opacity=session.brush_opacity))
+        print("Painting stroke started")
+    else:
+        session.painting_engine.append(paint_point)
+    session.state = ControllerState.GESTURE
+
+
+def _move_session_cursor(
+    session: RuntimeSession,
+    filtered_point: tuple[float, float],
+    delta_time: float,
+) -> None:
+    session.previous_point = move_cursor(
+        session.controller,
+        filtered_point,
+        session.previous_point,
+        delta_time,
+        session.calibration,
+        session.smoother,
+        session.profile,
+        session.precision,
+    )
+
+
+def _apply_active_gesture(
+    session: RuntimeSession,
+    hand_state: dict[str, Any],
+    point: tuple[float, float],
+    filtered_point: tuple[float, float],
+    delta_time: float,
+    now: float,
+) -> None:
+    action = session.gestures.update(hand_state, point, now)
+    apply_gesture_action(action, session.controller)
+    if session.gestures.dragging and session.controller.enabled:
+        _move_session_cursor(session, filtered_point, delta_time)
+        session.state = ControllerState.DRAGGING
+        return
+    session.previous_point = filtered_point
+    session.state = ControllerState.GESTURE
+
+
+def _process_pointer_frame(
+    session: RuntimeSession,
+    hand_state: dict[str, Any],
+    point: tuple[float, float],
+    delta_time: float,
+    now: float,
+) -> None:
+    if hand_state.get("open_palm", False):
+        swipe_action = session.gestures.update_swipe(point, now)
+        if swipe_action is not None:
+            apply_gesture_action(swipe_action, session.controller)
+            print(f"Intent: {swipe_action}")
+    filtered_point = session.cursor_filter.update(point, now)
+    gesture_active = bool(
+        session.gestures.active or hand_state.get("pinch", False) or hand_state.get("right_click", False)
+    )
+    if gesture_active:
+        _apply_active_gesture(session, hand_state, point, filtered_point, delta_time, now)
+        return
+    if hand_state["index_extended"] and not hand_state["right_click"] and session.controller.enabled:
+        _move_session_cursor(session, filtered_point, delta_time)
+        session.last_edge_warp = apply_edge_warp(
+            session.controller,
+            point,
+            session.calibration,
+            now,
+            session.last_edge_warp,
+        )
+        session.state = ControllerState.MOVING
+
+
+def _reset_no_hand(session: RuntimeSession, now: float) -> bool:
+    release_action = session.gestures.update({"has_hand": False}, None, now)
+    apply_gesture_action(release_action, session.controller)
+    session.painting_engine.end()
+    session.painting_pinch_frames = 0
+    session.previous_point = None
+    session.cursor_filter.reset()
+    session.state = ControllerState.NO_HAND
+    return False
+
+
+def _enforce_security_gate(session: RuntimeSession) -> bool:
+    if not config.SECURITY_REQUIRED or session.security.unlocked:
+        return True
+    session.controller.disable()
+    session.previous_point = None
+    session.state = ControllerState.NO_HAND
+    return False
+
+
+def _handle_two_hand_zoom(session: RuntimeSession, results: Any, now: float) -> None:
+    # A single hand returning after two-hand zoom must not inherit a stale anchor.
+    session.previous_point = None
+    session.cursor_filter.reset()
+    zoom_action = session.zoom.update(get_two_hand_pinch_distance(results), now)
+    if zoom_action is not None:
+        apply_gesture_action(zoom_action, session.controller)
+        print(f"Intent: {zoom_action}")
+
+
+def _maybe_process_gaze(session: RuntimeSession, face: Any, rgb_frame: Any) -> None:
+    if face is not None and session.frame_number % config.GAZE_PROCESS_EVERY_N_FRAMES == 0:
+        _process_gaze(face, rgb_frame, session.gaze_calibrator)
+
+
+def _dispatch_single_hand_mode(
+    session: RuntimeSession,
+    hand_state: dict[str, Any],
+    point: tuple[float, float],
+    delta_time: float,
+    now: float,
+) -> None:
+    session.smoother.alpha = config.PRECISION_SMOOTHING_ALPHA if session.precision else session.profile.smoothing_alpha
+    if session.painting_mode:
+        _process_painting_frame(session, point, hand_state, now)
+        return
+    _process_pointer_frame(session, hand_state, point, delta_time, now)
+
+
+def _process_frame(
+    session: RuntimeSession,
+    frame: Any,
+    now: float,
+    delta_time: float,
+    hands: Any,
+    face: Any,
+    calibrate_requested: bool,
+    calibration_started_now: bool,
+) -> bool:
+    """Process one mirrored camera frame; return whether a hand is present."""
+    rgb_frame = cv2.cvtColor(cv2.flip(frame, 1), cv2.COLOR_BGR2RGB)
+    session.frame_number += 1
+    _maybe_process_gaze(session, face, rgb_frame)
+
+    results = detect_hand(hands, rgb_frame, is_rgb=True)
+    if not _enforce_security_gate(session):
+        return False
+
+    right_state, left_state, hand_state = _select_hand_states(get_hand_observations(results))
+    if left_state is not None and right_state is not None:
+        _handle_two_hand_zoom(session, results, now)
+        return bool(hand_state["has_hand"])
+
+    point = right_state.get("position") if right_state else None
+    if point is None or not hand_state["has_hand"]:
+        return _reset_no_hand(session, now)
+    if session.calibration.points is not None and calibrate_requested and not calibration_started_now:
+        session.calibration.record(point)
+        session.state = ControllerState.CALIBRATION
+        return True
+
+    _dispatch_single_hand_mode(session, hand_state, point, delta_time, now)
+    return True
+
+
+def _read_or_recover_frame(camera: cv2.VideoCapture) -> tuple[cv2.VideoCapture | None, Any | None]:
+    success, frame = camera.read()
+    if success and frame is not None:
+        return camera, frame
+    recovered_camera, recovered_frame = recover_camera(camera)
+    if recovered_camera is None or recovered_frame is None:
+        return None, None
+    return recovered_camera, recovered_frame
+
+
+def _emit_status(
+    session: RuntimeSession,
+    has_hand: bool,
+    now: float,
+    last_status: str,
+    last_heartbeat: float,
+) -> tuple[str, float]:
+    hand_label = "YES" if has_hand else "NO"
+    status = f"state={session.state.value} enabled={session.controller.enabled} precision={session.precision} hand={hand_label}"
+    if status != last_status or now - last_heartbeat >= 1.0:
+        print(status)
+        return status, now
+    return last_status, last_heartbeat
+
+
+def _run_loop(session: RuntimeSession, camera: cv2.VideoCapture, hands: Any, face: Any) -> None:
+    previous_time = time.monotonic()
+    last_status = ""
+    last_heartbeat = 0.0
+    active_camera: cv2.VideoCapture | None = camera
+    while active_camera is not None:
+        now = time.monotonic()
+        should_quit, calibrate_requested, calibration_started_now = _apply_global_command(session, read_command())
+        if should_quit:
+            break
+        active_camera, frame = _read_or_recover_frame(active_camera)
+        if active_camera is None or frame is None:
+            break
+        delta_time = max(0.001, now - previous_time)
+        has_hand = _process_frame(session, frame, now, delta_time, hands, face, calibrate_requested, calibration_started_now)
+        previous_time = now
+        last_status, last_heartbeat = _emit_status(session, has_hand, now, last_status, last_heartbeat)
+        if time.monotonic() - now < 0.001:
+            time.sleep(0.001)
+
+
+def run() -> None:
+    clear_command()
+    camera = initialize_camera()
+    if camera is None:
+        return
+    hands = None
+    face = None
+    session = _create_session()
     try:
         hands = create_hand_detector(config.MIN_DETECTION_CONFIDENCE, config.MIN_TRACKING_CONFIDENCE)
         if config.ENABLE_GAZE:
             face = create_face_tracker()
             print("Gaze tracking enabled. Mouse control from gaze remains disabled until calibration.")
-        settings = load_settings()
-        profiles = profiles_from_dict(settings.get("profiles", {}))
-        profile_name = str(settings.get("profile", "DEFAULT")).upper()
-        profile = profiles.get(profile_name, profiles["DEFAULT"])
-        authorized_start = os.environ.get("HAND_MOUSE_AUTHORIZED_START") == config.GLOBAL_HOTKEY.upper()
-        if not config.SECURITY_REQUIRED:
-            controller.enabled = profile.enabled and (config.START_ENABLED or authorized_start)
-        else:
-            print("Security locked: Face Verification + Liveness + Security Key are required before interaction.")
-        precision = [False]
-        painting_mode = [False]
-        painting_engine = PaintingEngine()
-        painting_pinch_frames = 0
-        calibration = Calibration()
-        smoother = ExponentialSmoother(profile.smoothing_alpha, config.DEAD_ZONE * min(controller.screen_width, controller.screen_height))
-        gestures = GestureEngine()
-        zoom = TwoHandZoom(config.ZOOM_DISTANCE_THRESHOLD, config.ZOOM_COOLDOWN)
-        cursor_filter = OneEuroPointFilter(
-            config.FILTER_MIN_CUTOFF,
-            config.FILTER_BETA,
-            config.FILTER_DERIVATIVE_CUTOFF,
-        )
-        gaze_calibrator = GazeCalibrator()
-        frame_number = 0
-        previous_point: tuple[float, float] | None = None
-        previous_time = time.monotonic()
-        last_edge_warp = 0.0
-        state = ControllerState.NO_HAND
-        last_status = ""
-        last_heartbeat = 0.0
         print("Advanced hand mouse controller running without camera preview.")
         print(
             "Hand mouse started by authorized launcher. "
             "Ctrl+Alt+Shift+F6=precision, F8=toggle, P=painting, F9=stop, C=calibrate, Q=quit."
         )
-
-        while True:
-            now = time.monotonic()
-            key_action = handle_keyboard(controller, calibration, precision, painting_mode)
-            global_action = read_command()
-            if global_action == "QUIT":
-                key_action = "QUIT"
-            elif global_action == "TOGGLE":
-                if controller.enabled:
-                    controller.disable()
-                    gestures.reset()
-                else:
-                    controller.enabled = True
-                print(f"Mouse control: {'ENABLED' if controller.enabled else 'DISABLED'}")
-            elif global_action == "PRECISION":
-                precision[0] = not precision[0]
-                print(f"Precision mode: {'ON' if precision[0] else 'OFF'}")
-            elif global_action == "EMERGENCY_STOP":
-                controller.disable()
-                painting_engine.end()
-                gestures.reset()
-                print("Emergency stop: mouse, painting and drag disabled.")
-            elif global_action == "PAINTING":
-                painting_mode[0] = not painting_mode[0]
-                controller.release_drag()
-                if not painting_mode[0]:
-                    painting_engine.end()
-                key_action = "PAINTING"
-                print(f"Painting mode: {'ON' if painting_mode[0] else 'OFF'}")
-            elif global_action == "CALIBRATE":
-                key_action = "CALIBRATE"
-            if key_action == "QUIT":
-                break
-            if key_action == "PAINTING":
-                gestures.reset()
-                previous_point = None
-                painting_pinch_frames = 0
-                cursor_filter.reset()
-            calibration_started_now = False
-            if key_action == "CALIBRATE" and calibration.points is None:
-                calibration.start()
-                calibration_started_now = True
-
-            success, frame = camera.read()
-            if not success:
-                print("WARNING: Camera frame read failed; attempting recovery.")
-                camera.release()
-                camera = None
-                for attempt in range(config.CAMERA_READ_RETRIES):
-                    camera = initialize_camera()
-                    if camera is not None:
-                        success, frame = camera.read()
-                        if success:
-                            print(f"Camera recovery succeeded on attempt {attempt + 1}.")
-                            break
-                        camera.release()
-                        camera = None
-                if not success or camera is None:
-                    print("ERROR: Camera recovery failed.")
-                    break
-            frame = cv2.flip(frame, 1)
-            frame_number += 1
-            if face is not None and frame_number % config.GAZE_PROCESS_EVERY_N_FRAMES == 0:
-                gaze_results = detect_face(face, frame)
-                gaze_features = extract_gaze_features(gaze_results)
-                if gaze_features is not None and gaze_calibrator.ready:
-                    gaze_target = gaze_calibrator.predict(gaze_features)
-                    if gaze_target is not None:
-                        print(f"Gaze target: {gaze_target[0]:.3f},{gaze_target[1]:.3f}")
-            results = detect_hand(hands, frame)
-            if config.SECURITY_REQUIRED and not security.unlocked:
-                controller.disable()
-                previous_point = None
-                state = ControllerState.NO_HAND
-                previous_time = now
-                continue
-            observations = get_hand_observations(results)
-            seen_hands = list(observations.values())
-            if len(seen_hands) >= 2:
-                right_state = observations.get("right") or seen_hands[0]
-                left_state = observations.get("left") or seen_hands[1]
-                if left_state is right_state:
-                    left_state = None
-            else:
-                right_state = seen_hands[0] if seen_hands else None
-                left_state = None
-            hand_state = right_state or {
-                "has_hand": False,
-                "index_extended": False,
-                "middle_extended": False,
-                "right_click": False,
-                "pinch": False,
-                "pinch_distance": 1.0,
-                "open_palm": False,
-                "fist": False,
-                "point": False,
-            }
-            two_hand_active = left_state is not None and right_state is not None
-            if two_hand_active:
-                # A single hand returning after two-hand zoom must not inherit a stale anchor.
-                previous_point = None
-                cursor_filter.reset()
-            zoom_action = zoom.update(get_two_hand_pinch_distance(results), now) if two_hand_active else None
-            if zoom_action is not None:
-                apply_gesture_action(zoom_action, controller)
-                print(f"Intent: {zoom_action}")
-            point = right_state.get("position") if right_state else None
-            if calibration.points is not None and point is not None and key_action == "CALIBRATE" and not calibration_started_now:
-                calibration.record(point)
-                state = ControllerState.CALIBRATION
-            elif point is None or not hand_state["has_hand"]:
-                release_action = gestures.update({"has_hand": False}, None, now)
-                apply_gesture_action(release_action, controller)
-                painting_engine.end()
-                painting_pinch_frames = 0
-                previous_point = None
-                cursor_filter.reset()
-                state = ControllerState.NO_HAND
-            else:
-                delta_time = max(0.001, now - previous_time)
-                smoother.alpha = config.PRECISION_SMOOTHING_ALPHA if precision[0] else profile.smoothing_alpha
-                if painting_mode[0] and not two_hand_active:
-                    if hand_state.get("pinch_distance", 1.0) < config.PINCH_START_THRESHOLD:
-                        painting_pinch_frames += 1
-                    elif hand_state.get("pinch_distance", 1.0) > config.PINCH_RELEASE_THRESHOLD:
-                        painting_pinch_frames = 0
-                        painting_engine.end()
-                    if painting_pinch_frames >= 3:
-                        paint_point = StrokePoint(point[0], point[1], 0.0, now, min(1.0, painting_pinch_frames / 20.0), 0.0)
-                        if painting_engine.active is None:
-                            painting_engine.begin(paint_point, Brush(size=config.PAINTING_BRUSH_SIZE, opacity=config.PAINTING_OPACITY))
-                            print("Painting stroke started")
-                        else:
-                            painting_engine.append(paint_point)
-                        state = ControllerState.GESTURE
-                    else:
-                        state = ControllerState.NO_HAND
-                else:
-                    swipe_action = gestures.update_swipe(point, now) if hand_state.get("open_palm", False) and not two_hand_active else None
-                    if swipe_action is not None:
-                        apply_gesture_action(swipe_action, controller)
-                        print(f"Intent: {swipe_action}")
-                    filtered_point = cursor_filter.update(point, now)
-                    gesture_active = gestures.active or hand_state.get("pinch", False) or hand_state.get("right_click", False)
-                    if gesture_active and not two_hand_active:
-                        action = gestures.update(hand_state, point, now)
-                        apply_gesture_action(action, controller)
-                        if gestures.dragging and controller.enabled:
-                            previous_point = move_cursor(
-                                controller,
-                                filtered_point,
-                                previous_point,
-                                delta_time,
-                                calibration,
-                                smoother,
-                                profile,
-                                precision[0],
-                            )
-                            state = ControllerState.DRAGGING
-                        else:
-                            previous_point = filtered_point
-                            state = ControllerState.GESTURE
-                    elif hand_state["index_extended"] and not hand_state["right_click"] and controller.enabled and not two_hand_active:
-                        previous_point = move_cursor(controller, filtered_point, previous_point, delta_time, calibration, smoother, profile, precision[0])
-                        last_edge_warp = apply_edge_warp(controller, point, calibration, now, last_edge_warp)
-                        state = ControllerState.MOVING
-            previous_time = now
-            status = f"state={state.value} enabled={controller.enabled} precision={precision[0]} hand={'YES' if hand_state['has_hand'] else 'NO'}"
-            if status != last_status or now - last_heartbeat >= 1.0:
-                print(status)
-                last_status, last_heartbeat = status, now
+        _run_loop(session, camera, hands, face)
     except pyautogui.FailSafeException:
         print("Emergency stop: PyAutoGUI fail-safe activated.")
     except KeyboardInterrupt:
@@ -559,9 +606,10 @@ def run() -> None:
     except Exception as error:
         print(f"Unexpected error: {error}", file=sys.stderr)
     finally:
-        cleanup(camera, hands, face, controller)
+        cleanup(camera, hands, face, session.controller)
+        session.security.logger.close()
         settings = load_settings()
-        settings["profile"] = profile_name
+        settings["profile"] = session.profile_name
         save_settings(settings)
         print("Camera released. MediaPipe closed. Camera preview was never created.")
 

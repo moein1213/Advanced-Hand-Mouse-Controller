@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import hypot
 
-from hand_features import swipe_direction
 import config
+from hand_features import swipe_direction
 
 
 @dataclass
@@ -52,42 +52,32 @@ class GestureEngine:
             self.position_history = [position]
         return direction
 
-    def update(self, state: dict[str, bool], position: tuple[float, float] | None, now: float) -> str | None:
-        previous_gesture = self.gesture
-        pinch_distance = float(state.get("pinch_distance", 1.0))
-        if self.pinch_active:
-            pinch = pinch_distance < config.PINCH_RELEASE_THRESHOLD
-        else:
-            pinch = pinch_distance < config.PINCH_START_THRESHOLD
-        if pinch:
-            self.pinch_active = True
-        elif self.pinch_active:
-            self.pinch_active = False
-        gesture = "right" if state.get("right_click") else ("left" if pinch else None)
+    def _update_pinch_hysteresis(self, pinch_distance: float) -> bool:
+        threshold = config.PINCH_RELEASE_THRESHOLD if self.pinch_active else config.PINCH_START_THRESHOLD
+        self.pinch_active = pinch_distance < threshold
+        return self.pinch_active
+
+    def _is_stabilizing(self, gesture: str | None) -> bool:
         if gesture == self.stable_gesture:
             self.gesture_frames += 1
         else:
             self.stable_gesture = gesture
             self.gesture_frames = 1
-        if gesture is not None and self.gesture_frames < 3:
-            return "GESTURE_STABILIZING"
-        if gesture is None or position is None:
-            if previous_gesture == "right" and not self.dragging and now - self.started_at >= config.RIGHT_CLICK_CONFIRMATION_TIME:
-                action = "RIGHT_CLICK"
-            elif previous_gesture == "left" and not self.dragging and now - self.started_at >= config.PINCH_CONFIRMATION_TIME:
-                action = "DOUBLE_LEFT_CLICK" if self.last_click_at >= 0 and now - self.last_click_at <= 0.30 else "LEFT_CLICK"
-                self.last_click_at = -1.0 if action == "DOUBLE_LEFT_CLICK" else now
-            else:
-                action = "RELEASE_DRAG" if self.dragging else None
-            self.reset()
-            return action
-        if not self.armed or now < self.cooldown_until:
-            return "COOLDOWN"
-        if self.gesture != gesture:
-            self.gesture = gesture
-            self.started_at = now
-            self.start_position = position
-            return f"{gesture.upper()}_GESTURE_DETECTED"
+        return gesture is not None and self.gesture_frames < 3
+
+    def _release_action(self, previous_gesture: str | None, now: float) -> str | None:
+        if self.dragging:
+            return "RELEASE_DRAG"
+        elapsed = now - self.started_at
+        if previous_gesture == "right" and elapsed >= config.RIGHT_CLICK_CONFIRMATION_TIME:
+            return "RIGHT_CLICK"
+        if previous_gesture == "left" and elapsed >= config.PINCH_CONFIRMATION_TIME:
+            is_double = self.last_click_at >= 0 and now - self.last_click_at <= 0.30
+            self.last_click_at = -1.0 if is_double else now
+            return "DOUBLE_LEFT_CLICK" if is_double else "LEFT_CLICK"
+        return None
+
+    def _hold_action(self, gesture: str, position: tuple[float, float], now: float) -> str:
         moved = hypot(position[0] - self.start_position[0], position[1] - self.start_position[1]) if self.start_position else 0.0
         if gesture == "left" and not self.dragging and now - self.started_at >= config.DRAG_HOLD_TIME and moved >= 0.025:
             self.dragging = True
@@ -99,3 +89,22 @@ class GestureEngine:
         if now - self.started_at < config.RIGHT_CLICK_CONFIRMATION_TIME:
             return "RIGHT_GESTURE_CONFIRMING"
         return "RIGHT_GESTURE_HOLD"
+
+    def update(self, state: dict[str, bool], position: tuple[float, float] | None, now: float) -> str | None:
+        previous_gesture = self.gesture
+        pinch = self._update_pinch_hysteresis(float(state.get("pinch_distance", 1.0)))
+        gesture = "right" if state.get("right_click") else ("left" if pinch else None)
+        if self._is_stabilizing(gesture):
+            return "GESTURE_STABILIZING"
+        if gesture is None or position is None:
+            action = self._release_action(previous_gesture, now)
+            self.reset()
+            return action
+        if not self.armed or now < self.cooldown_until:
+            return "COOLDOWN"
+        if self.gesture != gesture:
+            self.gesture = gesture
+            self.started_at = now
+            self.start_position = position
+            return f"{gesture.upper()}_GESTURE_DETECTED"
+        return self._hold_action(gesture, position, now)

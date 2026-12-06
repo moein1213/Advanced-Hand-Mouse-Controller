@@ -1,14 +1,43 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
 from face_tracker import extract_gaze_features
 from gestures import GestureEngine
-from hand import orient_cursor_delta
+from hand import RuntimeSession, _apply_global_command, _select_hand_states, apply_gesture_action, orient_cursor_delta
 from hand_tracker import get_hand_state
 from one_euro import OneEuroFilter
+from profiles import DEFAULT_PROFILES
+from smoother import ExponentialSmoother
 from zoom import TwoHandZoom
+
+
+class _FakeController:
+    def __init__(self) -> None:
+        self.enabled = True
+        self.screen_width = 1920
+        self.screen_height = 1080
+        self.calls: list[str] = []
+
+    def disable(self) -> None:
+        self.enabled = False
+        self.calls.append("disable")
+
+    def release_drag(self) -> None:
+        self.calls.append("release_drag")
+
+    def left_click(self) -> bool:
+        self.calls.append("left_click")
+        return True
+
+    def right_click(self) -> bool:
+        self.calls.append("right_click")
+        return True
+
+    def zoom(self, direction: int) -> bool:
+        self.calls.append(f"zoom:{direction}")
+        return True
 
 
 class InteractionTests(unittest.TestCase):
@@ -99,6 +128,40 @@ class InteractionTests(unittest.TestCase):
         for key in ("index_extended", "middle_extended", "right_click", "pinch", "open_palm", "fist", "point", "two_hands"):
             self.assertIn(key, state)
         self.assertEqual(state["pinch_distance"], 1.0)
+
+    def test_gesture_dispatch_and_runtime_commands(self) -> None:
+        controller = _FakeController()
+        apply_gesture_action("LEFT_CLICK", controller)
+        apply_gesture_action("RIGHT_CLICK", controller)
+        apply_gesture_action("ZOOM_IN", controller)
+        self.assertEqual(controller.calls, ["left_click", "right_click", "zoom:1"])
+
+        session = RuntimeSession(
+            controller=controller,
+            security=SimpleNamespace(unlocked=True),
+            profile_name="DEFAULT",
+            profile=DEFAULT_PROFILES["DEFAULT"],
+            smoother=ExponentialSmoother(0.25, 1.0),
+        )
+        self.assertEqual(_apply_global_command(session, "PRECISION"), (False, False, False))
+        self.assertTrue(session.precision)
+        self.assertEqual(_apply_global_command(session, "TOGGLE"), (False, False, False))
+        self.assertFalse(controller.enabled)
+        self.assertEqual(_apply_global_command(session, "CALIBRATE"), (False, True, True))
+        self.assertEqual(_apply_global_command(session, "QUIT"), (True, False, False))
+
+    def test_select_hand_states_handles_empty_and_two_hands(self) -> None:
+        right, left, state = _select_hand_states({})
+        self.assertIsNone(right)
+        self.assertIsNone(left)
+        self.assertFalse(state["has_hand"])
+
+        r_obs = {"has_hand": True, "position": (0.7, 0.5)}
+        l_obs = {"has_hand": True, "position": (0.2, 0.5)}
+        right, left, state = _select_hand_states({"right": r_obs, "left": l_obs})
+        self.assertIs(right, r_obs)
+        self.assertIs(left, l_obs)
+        self.assertIs(state, r_obs)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ The current launcher and headless camera loop remain the production entry point.
 ## Modules
 
 - `commands.py`: immutable command and priority contract.
+- `camera_probe.py`: multi-backend Windows camera probing, handle release, and crash recovery.
 - `input_queue.py`: thread-safe queue with emergency clearing.
 - `input_arbitrator.py`: one active hand owner and cooldown.
 - `modes.py`: NORMAL, PAINTING, CAMERA, TWO_HAND, PRECISION, CALIBRATION, PAUSED, EMERGENCY_STOP.
@@ -57,4 +58,4 @@ Painting accepts physical pressure through `StrokePoint.pressure`. When no senso
 
 ## Verification
 
-The unit tests in `tests/test_architecture.py` verify ownership, emergency queue behavior, mode restrictions, painting undo/redo, settings validation, and camera intent generation. `tests/test_interaction.py` covers filtering, pinch stabilization, and zoom thresholds.
+The unit tests in `tests/test_architecture.py` verify ownership, emergency queue behavior, mode restrictions, painting undo/redo, settings validation, camera intent generation, the Clean Architecture dependency rule (`test_core_modules_respect_dependency_rule`), and per-function cyclomatic complexity bounds (`<= 10`). `tests/test_core_modules.py`, `tests/test_security.py`, and `tests/test_interaction.py` cover signal filtering, fail-closed security authentication/logging, pinch stabilization, and zoom thresholds.

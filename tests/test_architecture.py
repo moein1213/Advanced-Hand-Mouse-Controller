@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import tempfile
 import unittest
@@ -90,6 +91,67 @@ class ArchitectureTests(unittest.TestCase):
             log_path.write_text("line one\n\nAttributeError: missing cv2\n\n", encoding="utf-8")
             self.assertEqual(launcher._read_last_log_line(log_path), "AttributeError: missing cv2")
             self.assertEqual(launcher._read_last_log_line(Path(tmpdir) / "missing.log"), "")
+
+    def test_core_modules_respect_dependency_rule(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        forbidden = {"cv2", "mediapipe", "pyautogui", "hand", "launcher"}
+        pure_modules = (
+            "acceleration.py",
+            "auth_module.py",
+            "camera_controller.py",
+            "commands.py",
+            "gestures.py",
+            "hand_features.py",
+            "input_arbitrator.py",
+            "input_queue.py",
+            "key_manager.py",
+            "liveness.py",
+            "modes.py",
+            "one_euro.py",
+            "painting.py",
+            "presence.py",
+            "profiles.py",
+            "security_logger.py",
+            "security_manager.py",
+            "security_state.py",
+            "settings.py",
+            "settings_manager.py",
+            "smoother.py",
+            "zoom.py",
+        )
+        for name in pure_modules:
+            tree = ast.parse((root / name).read_text(encoding="utf-8"))
+            imported: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.update(alias.name.split(".")[0] for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module.split(".")[0])
+            self.assertTrue(
+                imported.isdisjoint(forbidden),
+                f"{name} violates Dependency Rule by importing {sorted(imported & forbidden)}",
+            )
+
+    def test_cyclomatic_complexity_stays_bounded(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+
+        def cyclomatic(fn_node: ast.AST) -> int:
+            branches = 1
+            for node in ast.walk(fn_node):
+                if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.ExceptHandler, ast.IfExp, ast.With, ast.AsyncWith)):
+                    branches += 1
+                elif isinstance(node, ast.BoolOp):
+                    branches += len(node.values) - 1
+                elif isinstance(node, ast.comprehension):
+                    branches += 1 + len(node.ifs)
+            return branches
+
+        for path in sorted(root.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    cc = cyclomatic(node)
+                    self.assertLessEqual(cc, 10, f"{path.name}:{node.name} has cyclomatic complexity {cc} > 10")
 
 
 if __name__ == "__main__":

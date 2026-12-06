@@ -23,8 +23,10 @@ def create_face_tracker() -> Any:
     )
 
 
-def detect_face(tracker: Any, frame: Any) -> Any:
-    return tracker.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+def detect_face(tracker: Any, frame: Any, is_rgb: bool = False) -> Any:
+    rgb_frame = frame if is_rgb else cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    rgb_frame.flags.writeable = False
+    return tracker.process(rgb_frame)
 
 
 def _center(landmarks: Any, indexes: tuple[int, ...]) -> tuple[float, float]:

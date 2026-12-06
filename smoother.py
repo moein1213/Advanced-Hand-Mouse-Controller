@@ -9,8 +9,10 @@ class ExponentialSmoother:
     """Apply exponential smoothing and ignore tiny coordinate changes."""
 
     def __init__(self, alpha: float, dead_zone_pixels: float) -> None:
-        if not 0.0 < alpha <= 1.0:
+        if not math.isfinite(alpha) or not 0.0 < alpha <= 1.0:
             raise ValueError("alpha must be between 0 and 1")
+        if not math.isfinite(dead_zone_pixels):
+            raise ValueError("dead_zone_pixels must be finite")
         self.alpha = alpha
         self.dead_zone_pixels = max(0.0, dead_zone_pixels)
         self._position: tuple[float, float] | None = None
@@ -21,6 +23,8 @@ class ExponentialSmoother:
         self._delta = (0.0, 0.0)
 
     def update(self, x: float, y: float) -> tuple[int, int]:
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("coordinates must be finite")
         if self._position is None:
             self._position = (x, y)
         else:
@@ -34,6 +38,8 @@ class ExponentialSmoother:
 
     def update_delta(self, x: float, y: float) -> tuple[int, int]:
         """Smooth a per-frame movement delta without replaying stale movement."""
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("delta coordinates must be finite")
         if math.hypot(x, y) < self.dead_zone_pixels:
             self._delta = (0.0, 0.0)
         else:

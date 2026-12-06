@@ -115,7 +115,8 @@ When launched directly, `START_ENABLED` in `config.py` (`False` by default) dete
 ```text
 hand/
 ├── launcher.py              # Single-instance Windows global hotkey listener and process supervisor
-├── hand.py                  # Main headless camera capture, hand tracking, and interaction loop
+├── hand.py                  # Main headless camera loop orchestration and interaction pipeline
+├── camera_probe.py          # Adaptive OpenCV camera probing, FPS measurement, and recovery
 ├── HandMouseController.cmd  # Portable Windows launcher using relative paths
 ├── config.py                # Runtime constants, thresholds, hotkeys, and feature flags
 ├── settings.py              # Atomic JSON persistence with .bak backups for settings.json

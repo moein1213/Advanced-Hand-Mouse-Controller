@@ -23,6 +23,8 @@ HAND_LOG = PROJECT_DIR / "hand.log"
 HAND_SCRIPT = PROJECT_DIR / "hand.py"
 MUTEX_NAME = "Local\\HandMouseGlobalHotkeyListener"
 ERROR_ALREADY_EXISTS = 183
+MAX_LOG_BYTES = 1_048_576
+START_STOP_DEBOUNCE_SECONDS = 0.35
 
 
 def _resolve_python() -> Path:
@@ -36,13 +38,20 @@ def _resolve_python() -> Path:
     return Path(sys.executable).resolve()
 
 
-PYTHON = _resolve_python()
+def _rotate_log_if_large(path: Path, max_bytes: int = MAX_LOG_BYTES) -> None:
+    try:
+        if path.exists() and path.stat().st_size >= max_bytes:
+            os.replace(path, path.with_suffix(f"{path.suffix}.1"))
+    except OSError:
+        pass
 
 
 def log(message: str) -> None:
+    _rotate_log_if_large(LOG_FILE)
     timestamp = datetime.now().isoformat(timespec="seconds")
+    clean_message = " ".join(message.splitlines())
     with LOG_FILE.open("a", encoding="utf-8") as file:
-        file.write(f"{timestamp} {message}\n")
+        file.write(f"{timestamp} {clean_message}\n")
 
 
 def acquire_single_listener() -> object | None:
@@ -88,11 +97,13 @@ def launch_hand(current_process: subprocess.Popen[bytes] | None) -> subprocess.P
         log(f"EVENT: GLOBAL_HOTKEY KEY: {hotkey_label} ACTION: STOP_HAND_MOUSE")
         print("Hand Mouse stopped.")
         return None
-    if not PYTHON.exists() or not HAND_SCRIPT.exists():
+    python_exe = _resolve_python()
+    if not python_exe.exists() or not HAND_SCRIPT.exists():
         log("EVENT: GLOBAL_HOTKEY ACTION: LAUNCH_FAILED REASON: PATH_NOT_FOUND")
         _notify_error("Hand Mouse Controller", f"Missing Python or hand.py in:\n{PROJECT_DIR}")
         return None
     clear_command()
+    _rotate_log_if_large(HAND_LOG)
     environment = os.environ.copy()
     environment["HAND_MOUSE_AUTHORIZED_START"] = hotkey_label
     environment["PYTHONUNBUFFERED"] = "1"
@@ -100,7 +111,7 @@ def launch_hand(current_process: subprocess.Popen[bytes] | None) -> subprocess.P
         output.write(f'===== {datetime.now().isoformat(timespec="seconds")} hand.py started =====\n')
         output.flush()
         process = subprocess.Popen(
-            [str(PYTHON), str(HAND_SCRIPT)],
+            [str(python_exe), str(HAND_SCRIPT)],
             cwd=str(PROJECT_DIR),
             env=environment,
             stdout=output,
@@ -112,19 +123,21 @@ def launch_hand(current_process: subprocess.Popen[bytes] | None) -> subprocess.P
     return process
 
 
-def main() -> None:
-    if "--install-startup" in sys.argv:
-        print("Listener Startup installed:", set_startup_enabled(True))
+def _handle_exit_notification(process: subprocess.Popen[bytes]) -> None:
+    exit_code = process.returncode
+    log(f"EVENT: HAND_PROCESS_EXITED CODE: {exit_code}")
+    if exit_code in (0, None):
         return
-    if "--remove-startup" in sys.argv:
-        print("Listener Startup removed:", set_startup_enabled(False))
-        return
-    mutex = acquire_single_listener()
-    if mutex is None:
-        log("EVENT: START ACTION: SKIPPED REASON: LISTENER_ALREADY_RUNNING")
-        print("Hand Mouse Listener is already running.")
-        return
-    hotkey = GlobalHotkeySet({
+    detail = _read_last_log_line(HAND_LOG)
+    summary = f"hand.py exited with code {exit_code}."
+    if detail:
+        summary = f"{summary}\n{detail}"
+    print(f"ERROR: {summary}")
+    _notify_error("Hand Mouse Controller Error", f"{summary}\n\nSee hand.log for details.")
+
+
+def _build_hotkey_set() -> GlobalHotkeySet:
+    return GlobalHotkeySet({
         config.GLOBAL_HOTKEY: "START_STOP",
         config.TOGGLE_HOTKEY: "TOGGLE",
         config.PRECISION_HOTKEY: "PRECISION",
@@ -133,6 +146,61 @@ def main() -> None:
         config.CALIBRATION_HOTKEY: "CALIBRATE",
         config.QUIT_HOTKEY: "QUIT",
     })
+
+
+def _handle_cli_flag(argv: list[str]) -> bool:
+    if "--install-startup" in argv:
+        print("Listener Startup installed:", set_startup_enabled(True))
+        return True
+    if "--remove-startup" in argv:
+        print("Listener Startup removed:", set_startup_enabled(False))
+        return True
+    return False
+
+
+def _dispatch_hotkey_action(
+    action: str | None,
+    current_process: subprocess.Popen[bytes] | None,
+    last_start_stop_at: float,
+) -> tuple[subprocess.Popen[bytes] | None, float]:
+    if action == "START_STOP":
+        now = time.monotonic()
+        if last_start_stop_at < 0 or now - last_start_stop_at >= START_STOP_DEBOUNCE_SECONDS:
+            return launch_hand(current_process), now
+        return current_process, last_start_stop_at
+    if action is not None and current_process is not None and current_process.poll() is None:
+        send_command(action)
+    return current_process, last_start_stop_at
+
+
+def _run_listener_loop(hotkey: GlobalHotkeySet) -> None:
+    current_process: subprocess.Popen[bytes] | None = None
+    last_start_stop_at = -1.0
+    try:
+        while True:
+            action = hotkey.poll()
+            current_process, last_start_stop_at = _dispatch_hotkey_action(action, current_process, last_start_stop_at)
+            if current_process is not None and current_process.poll() is not None:
+                _handle_exit_notification(current_process)
+                current_process = None
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        log("EVENT: LISTENER_STOPPED")
+    finally:
+        hotkey.unregister()
+        if current_process is not None and current_process.poll() is None:
+            _stop_hand_process(current_process)
+
+
+def main() -> None:
+    if _handle_cli_flag(sys.argv):
+        return
+    mutex = acquire_single_listener()
+    if mutex is None:
+        log("EVENT: START ACTION: SKIPPED REASON: LISTENER_ALREADY_RUNNING")
+        print("Hand Mouse Listener is already running.")
+        return
+    hotkey = _build_hotkey_set()
     hotkey_label = config.GLOBAL_HOTKEY.upper()
     if not hotkey.register():
         failed_key = (hotkey.failed_specification or config.GLOBAL_HOTKEY).upper()
@@ -146,36 +214,9 @@ def main() -> None:
         return
     log(f"EVENT: LISTENER_READY KEY: {hotkey_label}")
     print(f"Hand Mouse Listener ready. Press {hotkey_label} to start/stop, Ctrl+C here to exit.")
-    current_process: subprocess.Popen[bytes] | None = None
-    last_start_stop_at = -1.0
     try:
-        while True:
-            action = hotkey.poll()
-            if action == "START_STOP":
-                now = time.monotonic()
-                if last_start_stop_at < 0 or now - last_start_stop_at >= 0.35:
-                    last_start_stop_at = now
-                    current_process = launch_hand(current_process)
-            elif action is not None and current_process is not None and current_process.poll() is None:
-                send_command(action)
-            if current_process is not None and current_process.poll() is not None:
-                exit_code = current_process.returncode
-                log(f"EVENT: HAND_PROCESS_EXITED CODE: {exit_code}")
-                if exit_code not in (0, None):
-                    detail = _read_last_log_line(HAND_LOG)
-                    summary = f"hand.py exited with code {exit_code}."
-                    if detail:
-                        summary = f"{summary}\n{detail}"
-                    print(f"ERROR: {summary}")
-                    _notify_error("Hand Mouse Controller Error", f"{summary}\n\nSee hand.log for details.")
-                current_process = None
-            time.sleep(0.02)
-    except KeyboardInterrupt:
-        log("EVENT: LISTENER_STOPPED")
+        _run_listener_loop(hotkey)
     finally:
-        hotkey.unregister()
-        if current_process is not None and current_process.poll() is None:
-            _stop_hand_process(current_process)
         ctypes.windll.kernel32.ReleaseMutex(mutex)
         ctypes.windll.kernel32.CloseHandle(mutex)
 
