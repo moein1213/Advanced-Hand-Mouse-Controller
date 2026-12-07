@@ -3,12 +3,14 @@ from __future__ import annotations
 import ast
 import os
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import global_commands
 import launcher
+import mp_runtime
 import startup
 from camera_controller import CameraController
 from commands import Command, Priority
@@ -91,26 +93,50 @@ class ArchitectureTests(unittest.TestCase):
             log_path.write_text("line one\n\nAttributeError: missing cv2\n\n", encoding="utf-8")
             self.assertEqual(launcher._read_last_log_line(log_path), "AttributeError: missing cv2")
             self.assertEqual(launcher._read_last_log_line(Path(tmpdir) / "missing.log"), "")
-            log_path.write_text("ERROR: MediaPipe missing\nCamera released.\n", encoding="utf-8")
-            self.assertEqual(launcher._read_error_summary(log_path), "ERROR: MediaPipe missing")
+            log_path.write_text(
+                "===== 2026-12-06T01:00:00 hand.py started =====\n"
+                "ERROR: Stale earlier error\n"
+                "===== 2026-12-07T01:00:00 hand.py started =====\n"
+                "ModuleNotFoundError: No module named 'cv2'\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(launcher._read_error_summary(log_path), "ModuleNotFoundError: No module named 'cv2'")
+
+    def test_mp_runtime_falls_back_to_ascii_public_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            public_dir = Path(tmpdir)
+            with (
+                mock.patch("mp_runtime.tempfile.gettempdir", return_value="C:\\Users\\معین\\Temp"),
+                mock.patch.dict(
+                    os.environ,
+                    {"LOCALAPPDATA": "C:\\Users\\معین\\AppData\\Local", "PUBLIC": str(public_dir)},
+                    clear=False,
+                ),
+            ):
+                resolved = mp_runtime.resolve_ascii_base_dir()
+                self.assertEqual(resolved, public_dir)
 
     def test_core_modules_respect_dependency_rule(self) -> None:
         root = Path(__file__).resolve().parent.parent
         forbidden = {"cv2", "mediapipe", "pyautogui", "hand", "launcher"}
         pure_modules = (
             "acceleration.py",
+            "app_metadata.py",
             "auth_module.py",
             "camera_controller.py",
             "commands.py",
+            "external_links.py",
             "gestures.py",
             "hand_features.py",
             "input_arbitrator.py",
             "input_queue.py",
             "key_manager.py",
             "liveness.py",
+            "localization.py",
             "modes.py",
             "one_euro.py",
             "painting.py",
+            "preflight.py",
             "presence.py",
             "profiles.py",
             "security_logger.py",
@@ -119,6 +145,7 @@ class ArchitectureTests(unittest.TestCase):
             "settings.py",
             "settings_manager.py",
             "smoother.py",
+            "ui_theme.py",
             "zoom.py",
         )
         for name in pure_modules:
@@ -148,12 +175,32 @@ class ArchitectureTests(unittest.TestCase):
                     branches += 1 + len(node.ifs)
             return branches
 
-        for path in sorted(root.glob("*.py")):
+        paths = list(sorted(root.glob("*.py"))) + list(sorted((root / "scripts").glob("*.py")))
+        for path in paths:
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     cc = cyclomatic(node)
                     self.assertLessEqual(cc, 10, f"{path.name}:{node.name} has cyclomatic complexity {cc} > 10")
+
+    def test_pyproject_packages_all_runtime_modules_and_excludes_tests(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        declared = set(pyproject["tool"]["setuptools"]["py-modules"])
+        expected = {path.stem for path in root.glob("*.py")}
+        self.assertEqual(declared, expected)
+        self.assertNotIn("tests", declared)
+
+    def test_launcher_cli_help_and_startup_exit_codes(self) -> None:
+        self.assertEqual(launcher._handle_cli_flag(["launcher.py", "--help"]), 0)
+        with mock.patch.dict(os.environ, {"APPDATA": ""}, clear=False):
+            self.assertEqual(launcher._handle_cli_flag(["launcher.py", "--install-startup"]), 1)
+            self.assertEqual(launcher._handle_cli_flag(["launcher.py", "--remove-startup"]), 0)
+        with (
+            mock.patch("launcher.set_startup_enabled", return_value=False),
+            mock.patch("launcher.is_startup_enabled", return_value=True),
+        ):
+            self.assertEqual(launcher._handle_cli_flag(["launcher.py", "--remove-startup"]), 1)
 
 
 if __name__ == "__main__":

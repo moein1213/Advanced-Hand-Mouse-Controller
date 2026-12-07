@@ -126,6 +126,16 @@ def get_hand_state(results: Any) -> dict[str, Any]:
     }
 
 
+def _resolve_observation_slot(observations: dict[str, dict[str, Any]], label: str) -> str:
+    if label not in observations:
+        return label
+    if label == "right" and "left" not in observations:
+        return "left"
+    if label == "left" and "right" not in observations:
+        return "right"
+    return f"hand_{len(observations)}"
+
+
 def get_hand_observations(results: Any, mirrored: bool = True) -> dict[str, dict[str, Any]]:
     """Return independently classified left/right hand observations.
 
@@ -140,13 +150,14 @@ def get_hand_observations(results: Any, mirrored: bool = True) -> dict[str, dict
             label = handedness[index].classification[0].label.lower()
             if mirrored and label in ("left", "right"):
                 label = "right" if label == "left" else "left"
+        slot = _resolve_observation_slot(observations, label)
         landmarks = hand_landmarks.landmark
         shape = hand_shape(landmarks, config.PINCH_START_THRESHOLD)
-        observations[label] = {
+        observations[slot] = {
             "has_hand": True,
             "index_extended": _is_finger_extended(landmarks, "index"),
             "middle_extended": _is_finger_extended(landmarks, "middle"),
-            "right_click": label == "right" and _is_right_click_landmarks(landmarks),
+            "right_click": slot == "right" and _is_right_click_landmarks(landmarks),
             "pinch": bool(shape["pinch"]),
             "pinch_distance": float(shape["pinch_distance"]),
             "open_palm": bool(shape["open_palm"]),

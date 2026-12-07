@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import time
 from ctypes import wintypes
 
 
@@ -25,14 +26,15 @@ AUTHORIZED_HOTKEY = "ctrl+alt+shift+f"
 
 def virtual_key(name: str) -> int | None:
     """Resolve a key name to a Windows virtual-key code (letters, digits, F1-F24)."""
-    if name in VK_BY_NAME:
-        return VK_BY_NAME[name]
-    if len(name) == 1:
-        character = name.upper()
+    normalized = name.lower().strip()
+    if normalized in VK_BY_NAME:
+        return VK_BY_NAME[normalized]
+    if len(normalized) == 1:
+        character = normalized.upper()
         if "A" <= character <= "Z" or "0" <= character <= "9":
             return ord(character)
-    if len(name) >= 2 and name[0] == "f" and name[1:].isdigit():
-        number = int(name[1:])
+    if len(normalized) >= 2 and normalized[0] == "f" and normalized[1:].isdigit():
+        number = int(normalized[1:])
         if 1 <= number <= 24:
             return 0x70 + number - 1
     return None
@@ -66,11 +68,11 @@ class GlobalHotkey:
     def wait_for_press(self, timeout: float = 0.25) -> bool:
         if not self.registered:
             return False
-        deadline = __import__("time").monotonic() + timeout
-        while __import__("time").monotonic() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             if self.poll():
                 return True
-            __import__("time").sleep(0.01)
+            time.sleep(0.01)
         return False
 
     def poll(self) -> bool:

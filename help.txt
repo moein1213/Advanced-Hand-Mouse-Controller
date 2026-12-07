@@ -10,13 +10,16 @@
 ----------------------
 این برنامه تصویر دوربین را نشان نمی‌دهد. دوربین در پس‌زمینه باز می‌شود و فریم‌ها فقط برای تشخیص دست در حافظه پردازش می‌شوند.
 
-برنامه دو بخش دارد:
+برنامه سه بخش اصلی دارد:
 
-1. launcher.py
-   فقط منتظر کلیدهای ترکیبی سراسری می‌ماند و برنامه hand.py را اجرا یا کنترل می‌کند.
+1. launcher.py (یا HandMouseController.cmd)
+   فقط منتظر کلیدهای ترکیبی سراسری می‌ماند و برنامه hand.py را اجرا یا کنترل می‌کند. همچنین پرچم‌های --doctor، --settings، --version و --help را پشتیبانی می‌کند.
 
 2. hand.py
    دوربین، MediaPipe، تشخیص دست و کنترل ماوس را اجرا می‌کند.
+
+3. settings_ui.py (یا HandMouseSettings.cmd)
+   پنجره تنظیمات ۶ زبانه (با پشتیبانی کامل راست‌به‌چپ فارسی)، انتخاب پروفایل، تنظیم قدرت تثبیت‌کننده، مدیریت Startup، و بررسی سلامت سیستم (--doctor) را بدون باز کردن دوربین در اختیار کاربر می‌گذارد.
 
 در استفاده روزمره لازم نیست وارد کنسول hand.py شوی. کلیدهای برنامه از هرجای Windows کار می‌کنند.
 
@@ -44,12 +47,21 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
 
-3) اجرای معمول برنامه
----------------------
-PowerShell را باز کن و فقط Listener را اجرا کن:
+3) اجرای معمول برنامه و پنجره تنظیمات
+--------------------------------------
+برای اجرای سریع بدون تایپ دستور، می‌توانی روی فایل‌های زیر دوبار کلیک کنی:
+
+- HandMouseController.cmd : اجرای Listener در پس‌زمینه
+- HandMouseSettings.cmd   : باز کردن پنجره تنظیمات ۶ زبانه و بررسی سلامت سیستم
+
+یا PowerShell را باز کن و Listener یا تنظیمات را اجرا کن:
 
 cd <مسیر-پوشه-پروژه>
 .venv\Scripts\python.exe launcher.py
+.venv\Scripts\python.exe launcher.py --settings
+.venv\Scripts\python.exe launcher.py --doctor
+.venv\Scripts\python.exe launcher.py --version
+.venv\Scripts\python.exe launcher.py --help
 
 پس از اجرای launcher.py:
 
@@ -326,6 +338,7 @@ settings.json
 - GAMING
 
 مقادیر Profile شامل gain، smoothing و acceleration scale هستند.
+همچنین فیلد stabilizer_strength (از 0 تا 100، پیش‌فرض 75) قدرت فیلتر One Euro را کنترل می‌کند و هم از settings.json و هم از پنجره HandMouseSettings.cmd قابل تغییر است.
 قبل از ذخیره تغییرات، فایل پشتیبان settings.json.bak ساخته می‌شود.
 
 
@@ -443,19 +456,19 @@ Ctrl + Alt + Shift + F9
 - Painting فعلاً Stroke را در حافظه ذخیره می‌کند و Canvas تصویری ندارد.
 
 
-21) تست فنی پروژه
------------------
+21) تست فنی و عیب‌یابی پیش‌نیازها
+--------------------------------
 از پوشه پروژه اجرا کن:
 
+.venv\Scripts\python.exe launcher.py --version
+.venv\Scripts\python.exe launcher.py --help
+.venv\Scripts\python.exe launcher.py --doctor
+.venv\Scripts\python.exe -m py_compile (Get-ChildItem *.py, tests\*.py, scripts\*.py | ForEach-Object { $_.FullName })
 .venv\Scripts\python.exe -m unittest discover -s tests -v
-
-برای بررسی syntax:
-
-.venv\Scripts\python.exe -m py_compile hand.py launcher.py
 
 تست‌ها بخش‌های زیر را بررسی می‌کنند:
 
-- One Euro Filter
+- One Euro Filter و نگاشت stabilizer_strength
 - Pinch Stabilization
 - Zoom
 - Painting Engine
@@ -463,27 +476,37 @@ Ctrl + Alt + Shift + F9
 - Input Arbitration
 - Mode Ownership
 - Settings Snapshot
-- Security State
-- Key Lockout
+- Security State و Key Lockout
+- مالکیت، امنیت URLها، کنتراست WCAG 2.2 AA و چیدمان ۶ زبانه Settings UI
 
 
 22) فایل‌های مهم پروژه
 ---------------------
-launcher.py       Listener و Global Hotkey
-hand.py           حلقه اصلی دوربین و تعامل
-config.py         تنظیمات عددی و کلیدها
-settings.json     Profileها و تنظیمات ذخیره‌شده
-hand_tracker.py   تشخیص landmarkهای دست
-hand_features.py  ویژگی‌های Pinch و شکل دست
-gestures.py       State Machine ژست‌ها
-one_euro.py       فیلتر کم‌تأخیر
-painting.py       Stroke و Brush و Undo/Redo
-zoom.py           Zoom دو دستی
-mouse_controller.py کنترل امن ماوس
-security.json     سیاست امنیتی
-security_state.py State Machine امنیت
-README.md         خلاصه فنی پروژه
-help.txt          همین راهنمای کامل
+launcher.py            Listener، Global Hotkey و پرچم‌های CLI (--doctor/--settings/--version)
+HandMouseController.cmd میانبر یک‌کلیکی اجرای Listener
+HandMouseSettings.cmd   میانبر یک‌کلیکی باز کردن پنجره تنظیمات
+settings_ui.py         پنجره تنظیمات ۶ زبانه، کالیبراسیون، عیب‌یابی و درباره
+preflight.py           بررسی سلامت پیش‌نیازها و مسیر ASCII بدون باز کردن دوربین
+localization.py        ترجمه ۶ زبانه (فارسی/عربی RTL و انگلیسی/اسپانیایی/آلمانی/ترکی LTR)
+hand.py                حلقه اصلی دوربین و تعامل
+config.py              تنظیمات عددی و کلیدها
+settings.json          Profileها، کالیبراسیون و تنظیمات ذخیره‌شده
+settings_manager.py    اعتبارسنجی و مدیریت تغییرات تنظیمات
+hand_tracker.py        تشخیص landmarkهای دست
+hand_features.py       ویژگی‌های Pinch و شکل دست
+gestures.py            State Machine ژست‌ها
+one_euro.py            فیلتر کم‌تأخیر
+painting.py            Stroke و Brush و Undo/Redo
+zoom.py                Zoom دو دستی
+mouse_controller.py    کنترل امن ماوس
+external_links.py      اعتبارسنجی سخت‌گیرانه لینک‌های HTTPS (فقط github.com و linkedin.com)
+app_metadata.py        متادیتای متمرکز نام برنامه، نسخه، کپی‌رایت و سازنده
+security.json          سیاست امنیتی
+security_state.py      State Machine امنیت
+README.md              خلاصه فنی و معرفی انگلیسی پروژه
+SECURITY.md            سیاست امنیتی و حریم خصوصی
+CHANGELOG.md           گزارش تغییرات نسخه
+help.txt               همین راهنمای کامل فارسی
 
 
 23) محدودیت‌های فعلی

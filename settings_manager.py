@@ -6,10 +6,12 @@ import math
 from copy import deepcopy
 from typing import Any
 
-from settings import load_settings, save_settings
+from settings import MIN_CALIBRATION_SPAN, load_settings, save_settings
 
 
 def _require_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be numeric")
     try:
         numeric = float(value)
     except (TypeError, ValueError) as exc:
@@ -30,6 +32,31 @@ def _validate_painting(painting: Any) -> None:
         opacity = _require_finite(painting["opacity"], "opacity")
         if not 0.0 <= opacity <= 1.0:
             raise ValueError("opacity must be between 0 and 1")
+
+
+def _validate_calibration(calibration: Any) -> None:
+    if calibration is None:
+        return
+    if not isinstance(calibration, dict):
+        raise ValueError("calibration must be a dictionary")
+    bounds = {
+        key: _require_finite(calibration.get(key), key)
+        for key in ("active_left", "active_right", "active_top", "active_bottom")
+    }
+    if any(not 0.0 <= val <= 1.0 for val in bounds.values()):
+        raise ValueError("calibration bounds must be between 0 and 1")
+    if bounds["active_right"] - bounds["active_left"] < MIN_CALIBRATION_SPAN:
+        raise ValueError("calibration width is too small")
+    if bounds["active_bottom"] - bounds["active_top"] < MIN_CALIBRATION_SPAN:
+        raise ValueError("calibration height is too small")
+
+
+def _validate_flags(values: dict[str, Any]) -> None:
+    for key in ("invert_cursor_x", "invert_cursor_y", "edge_warping"):
+        if key in values and not isinstance(values[key], bool):
+            raise ValueError(f"{key} must be a boolean")
+    if "language" in values and (not isinstance(values["language"], str) or not values["language"].strip()):
+        raise ValueError("language must be a non-empty string")
 
 
 class SettingsManager:
@@ -71,3 +98,5 @@ class SettingsManager:
             if not 0 <= strength <= 100:
                 raise ValueError("stabilizer_strength must be between 0 and 100")
         _validate_painting(values.get("painting"))
+        _validate_calibration(values.get("calibration"))
+        _validate_flags(values)

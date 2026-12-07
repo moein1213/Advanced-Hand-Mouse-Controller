@@ -1,0 +1,17 @@
+# Changelog
+
+## [1.0.0] - 2026-12-07
+
+### Added
+- **Accessible Multilingual Settings & About UI (`settings_ui.py`, `ui_theme.py`, `localization.py`):** Added a clean Tkinter control panel (with zero camera preview) supporting 6 languages (`en`, `fa`, `ar`, `es`, `de`, `tr`), dynamic LTR/RTL layout switching, WCAG 2.2 AA contrast (`>= 4.5:1`), keyboard-focusable creator footer link with forced LTR isolation, tooltip, and localized browser-launch error fallback.
+- **Strict External URL Security (`external_links.py`):** Added `is_allowed_external_url` and `open_external_url` restricting external browser launches exclusively to HTTPS URLs on exact `github.com` and `linkedin.com` hosts.
+- **System Preflight & CLI Diagnostics (`preflight.py`, `launcher.py`):** Added `--doctor`, `--settings`, and `--version` CLI flags alongside `HandMouseSettings.cmd` and portable setup helper `scripts/setup_portable.ps1`.
+- **Ownership Governance & Icon Assets (`app_metadata.py`, `.github/CODEOWNERS`, `assets/app.ico`, `assets/version_info.txt`):** Added centralized creator/copyright metadata, multi-resolution application icon, Windows version resource, `SECURITY.md`, and portfolio showcase docs.
+
+### Fixed
+- **Gesture & Drag Transition Stability (`gestures.py`, `hand.py`):** Enforced post-release click/drag cooldowns from `config.py`, released active drags cleanly when transitioning into two-hand zoom, cleared stale pointer anchors when pointing stops or mouse output disables, and guarded `apply_edge_warp` before querying cursor coordinates.
+- **Calibration Degeneracy, Stabilizer Wiring & Persistence (`hand.py`, `settings.py`, `settings_manager.py`):** Rejected degenerate 4-corner calibrations smaller than `0.05` normalized span, wired `stabilizer_strength` (`0..100`) into `OneEuroPointFilter` for cursor and painting smoothing, and persisted validated calibration bounds and cursor/language flags in `settings.json`.
+- **Packaging & CLI Contract (`pyproject.toml`, `launcher.py`):** Configured explicit `[tool.setuptools] py-modules` so wheel builds package all 40 runtime modules without `tests/`, added `--help`, and returned non-zero exit codes when `--install-startup` or `--remove-startup` fails.
+- **Gesture, Edge-Warp & Settings Hardening (`gestures.py`, `hand.py`, `settings_manager.py`, `external_links.py`):** Reset swipe history when open-palm ends or pauses to eliminate phantom scrolls, clamped the secondary axis in `_edge_warp_target`, rejected boolean values in numeric schema checks, and blocked internal whitespace in external URLs.
+- **Settings UI Focus, BiDi Anchoring, Startup-Sync & Error Recovery (`settings_ui.py`, `localization.py`):** Added keyboard `Tab` focus borders across buttons and checkboxes, synced and surfaced localized errors if Windows Startup integration fails on save, anchored RTL preflight rows (`\u202B...\u200F: \u202A...\u202C\u202C`) and hotkey/legal labels, recovered gracefully from corrupted `settings.json` or calibration-save `OSError`, and prevented vertical clipping on `780x720` minimum window size.
+- **Two-Hand Observation & Non-ASCII Runtime Resilience (`hand_tracker.py`, `mp_runtime.py`, `global_commands.py`, `launcher.py`):** Preserved both hands when MediaPipe returns duplicate handedness labels, added `PUBLIC` pure-ASCII junction fallback for non-ASCII Windows user profiles without flashing `cmd.exe`, added transient `PermissionError` retry on `.hand_command`, and scoped `_read_error_summary` strictly to the latest `hand.py` session in `hand.log`.

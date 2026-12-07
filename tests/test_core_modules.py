@@ -104,6 +104,17 @@ class CoreModuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manager.update({"painting": {"brush_size": 5, "opacity": 1.5}})
 
+    def test_settings_manager_rejects_boolean_numeric_fields(self) -> None:
+        manager = SettingsManager({"cursor_speed": 1.0, "stabilizer_strength": 75})
+        for payload in (
+            {"cursor_speed": True},
+            {"stabilizer_strength": False},
+            {"painting": {"brush_size": True, "opacity": 0.5}},
+            {"painting": {"brush_size": 5.0, "opacity": True}},
+        ):
+            with self.assertRaises(ValueError):
+                manager.update(payload)
+
     def test_virtual_key_resolution(self) -> None:
         self.assertEqual(virtual_key("f"), 0x46)
         self.assertEqual(virtual_key("f8"), 0x77)

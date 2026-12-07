@@ -12,9 +12,11 @@ from datetime import datetime
 from pathlib import Path
 
 import config
+from app_metadata import APP_NAME, APP_VERSION, COPYRIGHT
 from global_commands import clear_command, send_command
 from hotkeys import GlobalHotkeySet
-from startup import set_startup_enabled
+from preflight import run_preflight_checks
+from startup import is_startup_enabled, set_startup_enabled
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -73,13 +75,30 @@ def _read_last_log_line(path: Path) -> str:
         return ""
 
 
-def _read_error_summary(path: Path) -> str:
+_ERROR_PREFIXES = (
+    "ERROR:",
+    "Unexpected error:",
+    "RuntimeError:",
+    "FileNotFoundError:",
+    "ModuleNotFoundError:",
+    "ImportError:",
+    "AttributeError:",
+)
+
+
+def _latest_session_lines(path: Path) -> list[str]:
     try:
-        lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+        all_lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
     except OSError:
-        return ""
+        return []
+    markers = [idx for idx, line in enumerate(all_lines) if line.startswith("===== ") and "hand.py started" in line]
+    return all_lines[markers[-1] + 1 :] if markers else all_lines
+
+
+def _read_error_summary(path: Path) -> str:
+    lines = _latest_session_lines(path)
     for line in reversed(lines):
-        if line.startswith(("ERROR:", "Unexpected error:", "RuntimeError:", "FileNotFoundError:")):
+        if line.startswith(_ERROR_PREFIXES):
             return line
     return lines[-1] if lines else ""
 
@@ -96,7 +115,7 @@ def _notify_error(title: str, message: str) -> None:
 def _stop_hand_process(process: subprocess.Popen[bytes]) -> None:
     send_command("QUIT")
     try:
-        process.wait(timeout=3.0)
+        process.wait(timeout=5.0)
     except subprocess.TimeoutExpired:
         process.terminate()
 
@@ -159,14 +178,47 @@ def _build_hotkey_set() -> GlobalHotkeySet:
     })
 
 
-def _handle_cli_flag(argv: list[str]) -> bool:
+def _run_doctor() -> int:
+    checks = run_preflight_checks()
+    for check in checks:
+        tag = "PASS" if check.passed else "FAIL"
+        print(f"[{tag}] {check.key}: {check.detail}")
+    return 0 if all(item.passed for item in checks) else 1
+
+
+def _print_help() -> int:
+    print(f"{APP_NAME} v{APP_VERSION}")
+    print("Usage: launcher.py [--settings | --doctor | --version | --install-startup | --remove-startup | --help]")
+    return 0
+
+
+def _handle_startup_cli(enabled: bool) -> int:
+    ok = set_startup_enabled(enabled)
+    label = "installed" if enabled else "removed"
+    print(f"Listener Startup {label}: {ok}")
+    if enabled:
+        return 0 if ok else 1
+    return 0 if (ok or not is_startup_enabled()) else 1
+
+
+def _handle_cli_flag(argv: list[str]) -> int | None:
+    if "--help" in argv or "-h" in argv:
+        return _print_help()
+    if "--version" in argv:
+        print(f"{APP_NAME} v{APP_VERSION} ({COPYRIGHT})")
+        return 0
+    if "--doctor" in argv or "--check" in argv:
+        return _run_doctor()
+    if "--settings" in argv or "--ui" in argv:
+        from settings_ui import main as run_settings_ui
+
+        run_settings_ui()
+        return 0
     if "--install-startup" in argv:
-        print("Listener Startup installed:", set_startup_enabled(True))
-        return True
+        return _handle_startup_cli(True)
     if "--remove-startup" in argv:
-        print("Listener Startup removed:", set_startup_enabled(False))
-        return True
-    return False
+        return _handle_startup_cli(False)
+    return None
 
 
 def _dispatch_hotkey_action(
@@ -204,7 +256,10 @@ def _run_listener_loop(hotkey: GlobalHotkeySet) -> None:
 
 
 def main() -> None:
-    if _handle_cli_flag(sys.argv):
+    cli_exit = _handle_cli_flag(sys.argv)
+    if cli_exit is not None:
+        if cli_exit != 0:
+            raise SystemExit(cli_exit)
         return
     mutex = acquire_single_listener()
     if mutex is None:

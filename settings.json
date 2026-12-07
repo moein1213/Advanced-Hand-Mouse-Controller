@@ -1,7 +1,17 @@
 {
   "profile": "DEFAULT",
+  "language": "en",
   "cursor_speed": 1.0,
   "stabilizer_strength": 75,
+  "invert_cursor_x": false,
+  "invert_cursor_y": false,
+  "edge_warping": false,
+  "calibration": {
+    "active_left": 0.1,
+    "active_right": 0.9,
+    "active_top": 0.1,
+    "active_bottom": 0.9
+  },
   "painting": {
     "brush_size": 10.0,
     "opacity": 1.0,

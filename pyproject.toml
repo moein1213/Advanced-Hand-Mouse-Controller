@@ -1,15 +1,107 @@
+[build-system]
+requires = ["setuptools>=65.5.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "advanced-hand-mouse-controller"
-version = "0.1.0"
+version = "1.0.0"
 description = "Headless Windows hand-tracking mouse controller built with OpenCV, MediaPipe, and PyAutoGUI."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
+authors = [
+    { name = "Moein Eshaghian" },
+]
+maintainers = [
+    { name = "Moein Eshaghian" },
+]
+keywords = [
+    "hand-tracking",
+    "mouse-controller",
+    "mediapipe",
+    "opencv",
+    "windows",
+    "accessibility",
+    "gesture-control",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows 11",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Desktop Environment",
+    "Topic :: Multimedia :: Video :: Capture",
+]
 dependencies = [
     "opencv-contrib-python>=4.11,<4.12",
     "mediapipe==0.10.21",
     "numpy>=1.23.5,<2",
     "pyautogui==0.9.54",
+    "pillow>=10.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/moein1213/Advanced-Hand-Mouse-Controller"
+Repository = "https://github.com/moein1213/Advanced-Hand-Mouse-Controller"
+Issues = "https://github.com/moein1213/Advanced-Hand-Mouse-Controller/issues"
+Author = "https://github.com/moein1213"
+
+[project.scripts]
+hand-mouse-launcher = "launcher:main"
+hand-mouse = "hand:main"
+hand-mouse-settings = "settings_ui:main"
+
+[tool.hand_mouse.metadata]
+company = "Moein Eshaghian"
+publisher = "Moein Eshaghian"
+copyright = "Copyright © 2026 Moein Eshaghian"
+url_info_about = "https://github.com/moein1213/Advanced-Hand-Mouse-Controller"
+
+[tool.setuptools]
+py-modules = [
+    "acceleration",
+    "app_metadata",
+    "auth_module",
+    "camera_controller",
+    "camera_probe",
+    "commands",
+    "config",
+    "external_links",
+    "face_tracker",
+    "gaze",
+    "gestures",
+    "global_commands",
+    "hand",
+    "hand_features",
+    "hand_tracker",
+    "hotkeys",
+    "input_arbitrator",
+    "input_queue",
+    "key_manager",
+    "launcher",
+    "liveness",
+    "localization",
+    "modes",
+    "mouse_controller",
+    "mp_runtime",
+    "one_euro",
+    "painting",
+    "preflight",
+    "presence",
+    "profiles",
+    "security_logger",
+    "security_manager",
+    "security_state",
+    "settings",
+    "settings_manager",
+    "settings_ui",
+    "smoother",
+    "startup",
+    "ui_theme",
+    "zoom",
 ]
 
 [tool.ruff]

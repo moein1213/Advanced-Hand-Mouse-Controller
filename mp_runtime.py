@@ -25,9 +25,12 @@ def _is_writable_ascii_dir(path: Path | None) -> bool:
 
 def resolve_ascii_base_dir() -> Path | None:
     """Return the first writable pure-ASCII base directory on Windows."""
+    system_drive = os.environ.get("SystemDrive", "C:").strip() or "C:"
     raw_candidates = (
         os.environ.get("LOCALAPPDATA", "").strip(),
         tempfile.gettempdir(),
+        os.environ.get("PUBLIC", "").strip(),
+        str(Path(f"{system_drive}\\") / "Users" / "Public"),
         os.environ.get("ALLUSERSPROFILE", "").strip(),
     )
     for raw in raw_candidates:
@@ -40,10 +43,11 @@ def resolve_ascii_base_dir() -> Path | None:
 
 
 def _remove_junction(link_path: Path) -> None:
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         os.rmdir(link_path)
     except OSError:
-        subprocess.run(["cmd", "/c", "rmdir", str(link_path)], check=False, capture_output=True)
+        subprocess.run(["cmd", "/c", "rmdir", str(link_path)], check=False, capture_output=True, creationflags=no_window)
 
 
 def _is_matching_junction(link_path: Path, target: Path) -> bool:
@@ -72,6 +76,7 @@ def _ensure_ascii_junction(target: Path) -> Path | None:
         capture_output=True,
         text=True,
         check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0 or not _is_matching_junction(link_path, target):
         return None

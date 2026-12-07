@@ -29,8 +29,13 @@ jobs:
 
       - name: Compile-check Python modules
         run: |
-          python -m py_compile (Get-ChildItem *.py, tests\*.py | ForEach-Object { $_.FullName })
+          python -m py_compile (Get-ChildItem *.py, tests\*.py, scripts\*.py | ForEach-Object { $_.FullName })
 
-      - name: Run unit tests
+      - name: Verify CLI version and preflight diagnostics
+        run: |
+          python launcher.py --version
+          python launcher.py --doctor
+
+      - name: Run unit and governance tests
         run: |
           python -m unittest discover -s tests -v

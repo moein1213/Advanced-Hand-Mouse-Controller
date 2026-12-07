@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 
@@ -14,17 +15,28 @@ def send_command(command: str) -> None:
     if not sanitized:
         return
     temporary = COMMAND_PATH.with_suffix(".tmp")
-    temporary.write_text(sanitized, encoding="ascii")
-    os.replace(temporary, COMMAND_PATH)
+    for attempt in range(3):
+        try:
+            temporary.write_text(sanitized, encoding="ascii")
+            os.replace(temporary, COMMAND_PATH)
+            return
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.005)
 
 
 def read_command() -> str | None:
-    try:
-        command = COMMAND_PATH.read_text(encoding="ascii").strip()
-        COMMAND_PATH.unlink(missing_ok=True)
-        return command or None
-    except (FileNotFoundError, OSError, UnicodeError):
-        return None
+    for attempt in range(3):
+        try:
+            command = COMMAND_PATH.read_text(encoding="ascii").strip()
+            COMMAND_PATH.unlink(missing_ok=True)
+            return command or None
+        except PermissionError:
+            time.sleep(0.005)
+        except (FileNotFoundError, OSError, UnicodeError):
+            return None
+    return None
 
 
 def clear_command() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -31,7 +32,7 @@ from profiles import Profile, profiles_from_dict
 from security_logger import SecurityLogger
 from security_manager import SecurityManager
 from security_state import SecurityStateMachine
-from settings import load_settings, save_settings
+from settings import MIN_CALIBRATION_SPAN, load_settings, sanitize_calibration, save_settings
 from smoother import ExponentialSmoother
 from zoom import TwoHandZoom
 
@@ -67,11 +68,24 @@ class Calibration:
             return False
         xs = [item[0] for item in self.points]
         ys = [item[1] for item in self.points]
-        self.active_left, self.active_right = max(0.0, min(xs)), min(1.0, max(xs))
-        self.active_top, self.active_bottom = max(0.0, min(ys)), min(1.0, max(ys))
+        left, right = max(0.0, min(xs)), min(1.0, max(xs))
+        top, bottom = max(0.0, min(ys)), min(1.0, max(ys))
         self.points = None
+        if right - left < MIN_CALIBRATION_SPAN or bottom - top < MIN_CALIBRATION_SPAN:
+            print("Calibration rejected: corners are too close together; keeping previous active area.")
+            return False
+        self.active_left, self.active_right = left, right
+        self.active_top, self.active_bottom = top, bottom
         print(f"Calibration complete: x={self.active_left:.3f}-{self.active_right:.3f}, y={self.active_top:.3f}-{self.active_bottom:.3f}")
         return True
+
+    def as_dict(self) -> dict[str, float]:
+        return {
+            "active_left": round(self.active_left, 4),
+            "active_right": round(self.active_right, 4),
+            "active_top": round(self.active_top, 4),
+            "active_bottom": round(self.active_bottom, 4),
+        }
 
 
 @dataclass
@@ -95,6 +109,9 @@ class RuntimeSession:
     gaze_calibrator: GazeCalibrator = field(default_factory=GazeCalibrator)
     brush_size: float = config.PAINTING_BRUSH_SIZE
     brush_opacity: float = config.PAINTING_OPACITY
+    invert_cursor_x: bool = config.INVERT_CURSOR_X
+    invert_cursor_y: bool = config.INVERT_CURSOR_Y
+    edge_warping: bool = config.EDGE_WARPING
     precision: bool = False
     painting_mode: bool = False
     painting_pinch_frames: int = 0
@@ -140,6 +157,8 @@ def move_cursor(
     smoother: ExponentialSmoother,
     profile: Profile,
     precision: bool,
+    invert_x: bool | None = None,
+    invert_y: bool | None = None,
 ) -> tuple[float, float]:
     if previous is None:
         return point
@@ -161,17 +180,22 @@ def move_cursor(
         gain *= config.PRECISION_GAIN
     delta_x = (point[0] - previous[0]) / width * controller.screen_width * gain
     delta_y = (point[1] - previous[1]) / height * controller.screen_height * gain
-    delta_x, delta_y = orient_cursor_delta(delta_x, delta_y)
+    delta_x, delta_y = orient_cursor_delta(delta_x, delta_y, invert_x, invert_y)
     filtered_x, filtered_y = smoother.update_delta(delta_x, delta_y)
     controller.move_relative(filtered_x, filtered_y)
     return point
 
 
-def orient_cursor_delta(delta_x: float, delta_y: float) -> tuple[float, float]:
+def orient_cursor_delta(
+    delta_x: float,
+    delta_y: float,
+    invert_x: bool | None = None,
+    invert_y: bool | None = None,
+) -> tuple[float, float]:
     """Keep cursor movement aligned with the mirrored camera image."""
-    if config.INVERT_CURSOR_X:
+    if config.INVERT_CURSOR_X if invert_x is None else invert_x:
         delta_x = -delta_x
-    if config.INVERT_CURSOR_Y:
+    if config.INVERT_CURSOR_Y if invert_y is None else invert_y:
         delta_y = -delta_y
     return delta_x, delta_y
 
@@ -191,7 +215,8 @@ def _edge_warp_target(
 ) -> tuple[int, int] | None:
     edge = 0.015
     margin = 8
-    current_x, current_y = pyautogui.position()
+    raw_x, raw_y = pyautogui.position()
+    current_x, current_y = controller.clamp(raw_x, raw_y)
     if point[0] <= calibration.active_left + edge:
         return controller.screen_width - 1 - margin, current_y
     if point[0] >= calibration.active_right - edge:
@@ -203,11 +228,19 @@ def _edge_warp_target(
     return None
 
 
-def apply_edge_warp(controller: MouseController, point: tuple[float, float], calibration: Calibration, now: float, last_warp: float) -> float:
-    if not config.EDGE_WARPING or now - last_warp < config.EDGE_WARP_COOLDOWN:
+def apply_edge_warp(
+    controller: MouseController,
+    point: tuple[float, float],
+    calibration: Calibration,
+    now: float,
+    last_warp: float,
+    enabled: bool | None = None,
+) -> float:
+    warp_enabled = config.EDGE_WARPING if enabled is None else enabled
+    if not warp_enabled or not controller.enabled or now - last_warp < config.EDGE_WARP_COOLDOWN:
         return last_warp
     target = _edge_warp_target(controller, point, calibration)
-    if target is None or not controller.enabled:
+    if target is None:
         return last_warp
     try:
         pyautogui.moveTo(*target, duration=0)
@@ -230,19 +263,50 @@ def cleanup(camera: cv2.VideoCapture | None, hands: Any, face: Any, controller: 
 
 
 def _positive_float(value: Any, fallback: float) -> float:
+    if isinstance(value, bool):
+        return fallback
     try:
         numeric = float(value)
-        return numeric if numeric > 0 else fallback
+        return numeric if math.isfinite(numeric) and numeric > 0 else fallback
     except (TypeError, ValueError):
         return fallback
 
 
 def _unit_float(value: Any, fallback: float) -> float:
+    if isinstance(value, bool):
+        return fallback
     try:
         numeric = float(value)
-        return numeric if 0.0 <= numeric <= 1.0 else fallback
+        return numeric if math.isfinite(numeric) and 0.0 <= numeric <= 1.0 else fallback
     except (TypeError, ValueError):
         return fallback
+
+
+def _bounded_float(value: Any, minimum: float, maximum: float, fallback: float) -> float:
+    if isinstance(value, bool):
+        return fallback
+    try:
+        numeric = float(value)
+        return numeric if math.isfinite(numeric) and minimum <= numeric <= maximum else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _bool_setting(value: Any, fallback: bool) -> bool:
+    return value if isinstance(value, bool) else fallback
+
+
+def resolve_cursor_filter_params(stabilizer_strength: Any) -> tuple[float, float]:
+    """Map stabilizer_strength (0..100) to One Euro (min_cutoff, beta)."""
+    default_strength = float(config.PAINTING_STABILIZER_STRENGTH)
+    strength = _bounded_float(stabilizer_strength, 0.0, 100.0, default_strength)
+    if strength <= default_strength:
+        ratio = (default_strength - strength) / max(default_strength, 1.0)
+        return config.FILTER_MIN_CUTOFF * (1.0 + 2.0 * ratio), config.FILTER_BETA * (1.0 + 2.0 * ratio)
+    ratio = (strength - default_strength) / max(100.0 - default_strength, 1.0)
+    min_cutoff = max(0.05, config.FILTER_MIN_CUTOFF * (1.0 - 0.65 * ratio))
+    beta = max(0.0, config.FILTER_BETA * (1.0 - 0.75 * ratio))
+    return min_cutoff, beta
 
 
 def _create_session() -> RuntimeSession:
@@ -251,6 +315,10 @@ def _create_session() -> RuntimeSession:
     painting_cfg = settings.get("painting") if isinstance(settings.get("painting"), dict) else {}
     brush_size = _positive_float(painting_cfg.get("brush_size"), config.PAINTING_BRUSH_SIZE)
     brush_opacity = _unit_float(painting_cfg.get("opacity"), config.PAINTING_OPACITY)
+    min_cutoff, beta = resolve_cursor_filter_params(
+        settings.get("stabilizer_strength", config.PAINTING_STABILIZER_STRENGTH)
+    )
+    cursor_filter = OneEuroPointFilter(min_cutoff, beta, config.FILTER_DERIVATIVE_CUTOFF)
 
     controller = MouseController(cursor_speed)
     security = SecurityManager(
@@ -277,14 +345,21 @@ def _create_session() -> RuntimeSession:
 
     dead_zone_pixels = config.DEAD_ZONE * min(controller.screen_width, controller.screen_height)
     smoother = ExponentialSmoother(profile.smoothing_alpha, dead_zone_pixels)
+    cal_data = sanitize_calibration(settings.get("calibration"))
+    calibration = Calibration(**cal_data) if cal_data is not None else Calibration()
     return RuntimeSession(
         controller=controller,
         security=security,
         profile_name=profile_name,
         profile=profile,
         smoother=smoother,
+        cursor_filter=cursor_filter,
+        calibration=calibration,
         brush_size=brush_size,
         brush_opacity=brush_opacity,
+        invert_cursor_x=_bool_setting(settings.get("invert_cursor_x"), config.INVERT_CURSOR_X),
+        invert_cursor_y=_bool_setting(settings.get("invert_cursor_y"), config.INVERT_CURSOR_Y),
+        edge_warping=_bool_setting(settings.get("edge_warping"), config.EDGE_WARPING),
     )
 
 
@@ -372,10 +447,12 @@ def _process_painting_frame(session: RuntimeSession, point: tuple[float, float],
     elif pinch_distance > config.PINCH_RELEASE_THRESHOLD:
         session.painting_pinch_frames = 0
         session.painting_engine.end()
+        session.cursor_filter.reset()
     if session.painting_pinch_frames < 3:
         session.state = ControllerState.NO_HAND
         return
-    paint_point = StrokePoint(point[0], point[1], 0.0, now, min(1.0, session.painting_pinch_frames / 20.0), 0.0)
+    filtered_point = session.cursor_filter.update(point, now)
+    paint_point = StrokePoint(filtered_point[0], filtered_point[1], 0.0, now, min(1.0, session.painting_pinch_frames / 20.0), 0.0)
     if session.painting_engine.active is None:
         session.painting_engine.begin(paint_point, Brush(size=session.brush_size, opacity=session.brush_opacity))
         print("Painting stroke started")
@@ -398,6 +475,8 @@ def _move_session_cursor(
         session.smoother,
         session.profile,
         session.precision,
+        session.invert_cursor_x,
+        session.invert_cursor_y,
     )
 
 
@@ -431,6 +510,8 @@ def _process_pointer_frame(
         if swipe_action is not None:
             apply_gesture_action(swipe_action, session.controller)
             print(f"Intent: {swipe_action}")
+    else:
+        session.gestures.reset_swipe()
     filtered_point = session.cursor_filter.update(point, now)
     gesture_active = bool(
         session.gestures.active or hand_state.get("pinch", False) or hand_state.get("right_click", False)
@@ -446,8 +527,13 @@ def _process_pointer_frame(
             session.calibration,
             now,
             session.last_edge_warp,
+            session.edge_warping,
         )
         session.state = ControllerState.MOVING
+        return
+    session.previous_point = None
+    session.cursor_filter.reset()
+    session.state = ControllerState.NO_HAND
 
 
 def _reset_no_hand(session: RuntimeSession, now: float) -> bool:
@@ -471,9 +557,13 @@ def _enforce_security_gate(session: RuntimeSession) -> bool:
 
 
 def _handle_two_hand_zoom(session: RuntimeSession, results: Any, now: float) -> None:
-    # A single hand returning after two-hand zoom must not inherit a stale anchor.
+    # A single hand returning after two-hand zoom must not inherit a stale anchor or active drag.
+    session.controller.release_drag()
+    session.gestures.reset()
+    session.painting_engine.end()
     session.previous_point = None
     session.cursor_filter.reset()
+    session.state = ControllerState.GESTURE
     zoom_action = session.zoom.update(get_two_hand_pinch_distance(results), now)
     if zoom_action is not None:
         apply_gesture_action(zoom_action, session.controller)
@@ -590,6 +680,8 @@ def run() -> int:
     hands = None
     face = None
     session = _create_session()
+    initial_profile = session.profile_name
+    initial_calibration = session.calibration.as_dict()
     exit_code = 0
     try:
         hands = create_hand_detector(config.MIN_DETECTION_CONFIDENCE, config.MIN_TRACKING_CONFIDENCE)
@@ -613,9 +705,12 @@ def run() -> int:
     finally:
         cleanup(camera, hands, face, session.controller)
         session.security.logger.close()
-        settings = load_settings()
-        settings["profile"] = session.profile_name
-        save_settings(settings)
+        current_calibration = session.calibration.as_dict()
+        if session.profile_name != initial_profile or current_calibration != initial_calibration:
+            settings = load_settings()
+            settings["profile"] = session.profile_name
+            settings["calibration"] = current_calibration
+            save_settings(settings)
         print("Camera released. MediaPipe closed. Camera preview was never created.")
     return exit_code
 

@@ -48,6 +48,12 @@ The current launcher and headless camera loop remain the production entry point.
 - `settings_manager.py`: validated in-memory snapshots and JSON persistence.
 - `one_euro.py`: low-latency adaptive landmark filtering.
 - `zoom.py`: two-hand pinch distance to zoom intent.
+- `app_metadata.py`: centralized project, version, copyright, and creator attribution metadata.
+- `external_links.py`: strict HTTPS external URL allowlist (`github.com` / `linkedin.com`) and resilient browser launching.
+- `localization.py`: multilingual UI catalog with explicit LTR/RTL metadata across 6 languages.
+- `ui_theme.py`: WCAG 2.x contrast-verified color tokens and luminance calculation helpers.
+- `preflight.py`: offline runtime, dependency, path-bridge, settings, and security diagnostic checks.
+- `settings_ui.py`: accessible Tkinter Settings, Diagnostics, and About window (zero camera preview).
 
 ## Pressure
 
@@ -59,4 +65,4 @@ Painting accepts physical pressure through `StrokePoint.pressure`. When no senso
 
 ## Verification
 
-The unit tests in `tests/test_architecture.py` verify ownership, emergency queue behavior, mode restrictions, painting undo/redo, settings validation, camera intent generation, the Clean Architecture dependency rule (`test_core_modules_respect_dependency_rule`), and per-function cyclomatic complexity bounds (`<= 10`). `tests/test_core_modules.py`, `tests/test_security.py`, and `tests/test_interaction.py` cover signal filtering, fail-closed security authentication/logging, pinch stabilization, and zoom thresholds.
+The unit tests in `tests/test_architecture.py` verify ownership, emergency queue behavior, mode restrictions, painting undo/redo, settings validation, camera intent generation, the Clean Architecture dependency rule (`test_core_modules_respect_dependency_rule`), and per-function cyclomatic complexity bounds (`<= 10`). `tests/test_core_modules.py`, `tests/test_security.py`, `tests/test_interaction.py`, and `tests/test_governance_and_ui.py` cover signal filtering, fail-closed security authentication/logging, pinch stabilization, zoom thresholds, creator/package ownership metadata, strict URL allowlist validation, WCAG contrast, multilingual key parity, and live UI footer accessibility.

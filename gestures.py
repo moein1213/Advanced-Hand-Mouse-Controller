@@ -20,9 +20,14 @@ class GestureEngine:
     last_click_at: float = -1.0
     position_history: list[tuple[float, float]] | None = None
     last_swipe_at: float = -1.0
+    last_swipe_sample_at: float = -1.0
     stable_gesture: str | None = None
     gesture_frames: int = 0
     pinch_active: bool = False
+
+    def reset_swipe(self) -> None:
+        self.position_history = None
+        self.last_swipe_sample_at = -1.0
 
     def reset(self) -> None:
         self.gesture = None
@@ -30,7 +35,7 @@ class GestureEngine:
         self.start_position = None
         self.dragging = False
         self.armed = True
-        self.position_history = None
+        self.reset_swipe()
         self.stable_gesture = None
         self.gesture_frames = 0
         self.pinch_active = False
@@ -40,8 +45,11 @@ class GestureEngine:
         return self.pinch_active or self.gesture in ("left", "right") or self.stable_gesture is not None
 
     def update_swipe(self, position: tuple[float, float], now: float) -> str | None:
-        if self.position_history is None:
+        if self.position_history is None or (
+            self.last_swipe_sample_at >= 0 and now - self.last_swipe_sample_at > 0.75
+        ):
             self.position_history = []
+        self.last_swipe_sample_at = now
         self.position_history.append(position)
         self.position_history = self.position_history[-12:]
         if self.last_swipe_at >= 0 and now - self.last_swipe_at < 0.6:
@@ -67,13 +75,16 @@ class GestureEngine:
 
     def _release_action(self, previous_gesture: str | None, now: float) -> str | None:
         if self.dragging:
+            self.cooldown_until = now + config.CLICK_COOLDOWN
             return "RELEASE_DRAG"
         elapsed = now - self.started_at
         if previous_gesture == "right" and elapsed >= config.RIGHT_CLICK_CONFIRMATION_TIME:
+            self.cooldown_until = now + config.RIGHT_CLICK_COOLDOWN
             return "RIGHT_CLICK"
         if previous_gesture == "left" and elapsed >= config.PINCH_CONFIRMATION_TIME:
             is_double = self.last_click_at >= 0 and now - self.last_click_at <= 0.30
             self.last_click_at = -1.0 if is_double else now
+            self.cooldown_until = now + (config.CLICK_COOLDOWN if is_double else min(0.05, config.CLICK_COOLDOWN))
             return "DOUBLE_LEFT_CLICK" if is_double else "LEFT_CLICK"
         return None
 
