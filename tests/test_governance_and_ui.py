@@ -407,6 +407,7 @@ class SettingsUiAccessibilityTests(unittest.TestCase):
         self.assertIn("https://github.com/moein1213", readme)
         self.assertIn("https://www.linkedin.com/in/", readme)
         self.assertIn("Tests-64%20PASS", readme)
+        self.assertIn("چکیده و معرفی پروژه", readme)
         self.assertNotIn("| — |", readme)
 
 
